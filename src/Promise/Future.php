@@ -13,15 +13,9 @@ readonly class Future {
 	}
 	public function await(? Cancellation $cancellation = null) : mixed {
 		if($this->state->isComplete){
-			if($this->state->error){
-				if(is_null($this->state->catch) === false){
-					if($this->state->finished === false) call_user_func($this->state->catch,$this->state->error);
-				} else {
-					if($this->state->finished === false) call_user_func($this->state->finally);
-					if($this->state->ignore === false) throw $this->state->error;
-				}
+			if($this->state->error and is_null($this->state->catch) and $this->state->ignore === false){
+				throw $this->state->error;
 			}
-			if($this->state->finished === false) call_user_func($this->state->finally);
 			return $this->state->result;
 		}
 		$cancellation?->throwIfCancelled();
@@ -41,17 +35,14 @@ readonly class Future {
 	}
 	public function ignore() : self {
 		$this->state->ignore();
-		Loop::unreference(Loop::defer($this->await(...)));
 		return $this;
 	}
 	public function catch(callable $catch) : self {
 		$this->state->catch($catch(...));
-		Loop::unreference(Loop::defer($this->await(...)));
 		return $this;
 	}
 	public function finally(callable $finally) : self {
 		$this->state->finally($finally(...));
-		Loop::unreference(Loop::defer($this->await(...)));
 		return $this;
 	}
 }

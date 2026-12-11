@@ -33,16 +33,17 @@ final class ResourceStream implements Resource {
 		$cancellation?->throwIfCancelled();
 		$suspension = Loop::getSuspension();
 		$useSingleRead = boolval(is_null($length) and $this->shouldUseSingleRead($this->fp));
-		Loop::onReadable($this->fp,static function(string $id,mixed $fp) use($suspension,$useSingleRead,&$buffer,$length) : void {
+		$watcher = Loop::onReadable($this->fp,static function(string $id,mixed $fp) use($suspension,$useSingleRead,&$buffer,$length) : void {
 			$limit = is_null($length) ? self::CHUNK_SIZE : min(self::CHUNK_SIZE,$length - strlen($buffer));
 			$chunk = ($limit > 0 ? fread($fp,$limit) : false);
 			$buffer .= $chunk;
-			if($chunk === false || empty($chunk) || $useSingleRead){
+			if($chunk === false || $chunk === strval(null) || $useSingleRead || (is_null($length) === false and strlen($buffer) >= $length)){
 				Loop::cancel($id);
-				$suspension->resume(empty($buffer) === false ? $buffer : null);
+				$suspension->resume(strlen($buffer) > 0 ? $buffer : null);
 			}
 		});
-		$id = $cancellation?->subscribe(function(? \Throwable $exception) use($suspension) : void {
+		$id = $cancellation?->subscribe(static function(? \Throwable $exception) use($suspension,$watcher) : void {
+			Loop::cancel($watcher);
 			$suspension->throw(is_null($exception) ? new \LogicException('Awaiting was cancelled') : $exception);
 		});
 		try {
@@ -57,7 +58,7 @@ final class ResourceStream implements Resource {
 		$length = strlen($content);
 		$cancellation?->throwIfCancelled();
 		$suspension = Loop::getSuspension();
-		Loop::onWritable($this->fp,static function(string $id,mixed $fp) use($suspension,$content,&$written,$length) : void {
+		$watcher = Loop::onWritable($this->fp,static function(string $id,mixed $fp) use($suspension,$content,&$written,$length) : void {
 			$result = fwrite($fp,substr($content,$written,self::CHUNK_SIZE));
 			$written += intval($result);
 			if($result === false || $written >= $length){
@@ -65,7 +66,8 @@ final class ResourceStream implements Resource {
 				$suspension->resume(empty($written) === false ? $written : null);
 			}
 		});
-		$id = $cancellation?->subscribe(function(? \Throwable $exception) use($suspension) : void {
+		$id = $cancellation?->subscribe(static function(? \Throwable $exception) use($suspension,$watcher) : void {
+			Loop::cancel($watcher);
 			$suspension->throw(is_null($exception) ? new \LogicException('Awaiting was cancelled') : $exception);
 		});
 		try {
@@ -87,7 +89,7 @@ final class ResourceStream implements Resource {
 		return async(fn() : bool => ftruncate($this->fp,$size))->await();
 	}
 	public function flush() : bool {
-		return async(fn() : bool => flush($this->fp))->await();
+		return async(fn() : bool => fflush($this->fp))->await();
 	}
 	public function close() : bool {
 		return async(fn() : bool => fclose($this->fp))->await();

@@ -4,7 +4,7 @@ declare(strict_types = 1);
 
 namespace Tak\Asyncio\ByteStream;
 
-defined('STDIN') || define('STDIN',fopen('php://stderr','wb'));
+defined('STDIN') || define('STDIN',fopen('php://stdin','rb'));
 
 defined('STDOUT') || define('STDOUT',fopen('php://stdout','wb'));
 

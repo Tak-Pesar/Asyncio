@@ -35,13 +35,13 @@ function createSocketPair(? array $context = null,int $chunkSize = PHP_INT_MAX) 
 		}
 		foreach($sockets as $i => $socket){
 			@stream_set_blocking($socket,false);
-			@stream_set_chunk_size($socket,$chunkSize);
+			@stream_set_chunk_size($socket,min($chunkSize,0x7fffffff));
 			if($context){
 				@stream_context_set_options($socket,$context);
 			}
 			$rawSocket = @socket_import_stream($socket);
 			@socket_set_option($rawSocket,SOL_SOCKET,TCP_NODELAY,1);
-			$sockets[$i] = new readonly class($rawSocket) extends StreamSocket {
+			$sockets[$i] = new class($rawSocket) extends StreamSocket {
 				public function __construct(protected object $socket){
 				}
 			};

@@ -20,25 +20,37 @@ final class RevoltDriver implements Driver {
 		$suspension->suspend();
 	}
 	public static function delay(float $seconds,callable $callback) : string {
-		return EventLoop::delay($seconds,$callback(...));
+		return EventLoop::delay($seconds,static function(string $id) use($callback) : void {
+			$callback($id);
+		});
 	}
 	public static function repeat(float $seconds,callable $callback) : string {
-		return EventLoop::repeat($seconds,$callback(...));
+		return EventLoop::repeat($seconds,static function(string $id) use($callback) : void {
+			$callback($id);
+		});
 	}
 	public static function queue(callable $callback,mixed ...$args) : void {
 		EventLoop::queue($callback(...),...$args);
 	}
 	public static function defer(callable $callback) : string {
-		return EventLoop::defer(fn(string $callbackId) => call_user_func($callback));
+		return EventLoop::defer(static function() use($callback) : void {
+			call_user_func($callback);
+		});
 	}
 	public static function onReadable(mixed $resource,callable $callback) : string {
-		return EventLoop::onReadable($resource,static fn(string $id,mixed $stream) : mixed => $callback($id,$stream));
+		return EventLoop::onReadable($resource,static function(string $id,mixed $stream) use($callback) : void {
+			$callback($id,$stream);
+		});
 	}
 	public static function onWritable(mixed $resource,callable $callback) : string {
-		return EventLoop::onWritable($resource,static fn(string $id,mixed $stream) : mixed => $callback($id,$stream));
+		return EventLoop::onWritable($resource,static function(string $id,mixed $stream) use($callback) : void {
+			$callback($id,$stream);
+		});
 	}
 	public static function onSignal(int $signal,callable $callback) : string {
-		return EventLoop::onSignal($signal,$callback(...));
+		return EventLoop::onSignal($signal,static function(string $id,int $signal) use($callback) : void {
+			$callback($id,$signal);
+		});
 	}
 	public static function cancel(string $id) : void {
 		EventLoop::cancel($id);

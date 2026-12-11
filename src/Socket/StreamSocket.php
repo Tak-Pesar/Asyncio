@@ -181,7 +181,7 @@ class StreamSocket {
 				case 'Revolt':
 					if($this->encrypted){
 						$stream = $this->getResource();
-						while(($buffer = @fread($stream,is_null($length) ? (1 << 16) : $length)) === strval(null)){
+						while(($buffer = @fread($stream,is_null($length) ? (1 << 16) : min($length,1 << 16))) === strval(null)){
 							if(feof($stream)){
 								return false;
 							}
@@ -190,14 +190,14 @@ class StreamSocket {
 						return is_string($buffer) ? $buffer : false;
 					}
 					$buffer = strval(null);
-					$result = @socket_recv($this->socket,$buffer,is_null($length) ? (1 << 16) : $length,is_null($length) ? 0 : $flags);
+					$result = @socket_recv($this->socket,$buffer,is_null($length) ? (1 << 16) : min($length,1 << 16),is_null($length) ? 0 : $flags);
 					if($result === false and in_array(socket_last_error($this->socket),array(SOCKET_EAGAIN,SOCKET_EWOULDBLOCK))){
 						$cancellation = $timeout > 0 ? new TimeoutCancellation($timeout) : null;
 						$cancellation?->throwIfCancelled();
 						$suspension = Loop::getSuspension();
 						$id = Loop::onReadable($this->getResource(),function(string $id) use($suspension,&$buffer,$length,$flags) : void {
 							Loop::cancel($id);
-							$result = @socket_recv($this->socket,$buffer,is_null($length) ? (1 << 16) : $length,is_null($length) ? 0 : $flags);
+							$result = @socket_recv($this->socket,$buffer,is_null($length) ? (1 << 16) : min($length,1 << 16),is_null($length) ? 0 : $flags);
 							$suspension->resume($result);
 						});
 						$this->pending[$id] = static function(? \Throwable $exception = null) use($suspension,$id) : void {

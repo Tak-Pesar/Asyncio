@@ -8,7 +8,8 @@ final class TimeoutCancellation extends Cancellable implements Cancellation {
 	protected readonly string $id;
 
 	public function __construct(float $timeout){
-		$this->id = Loop::delay($timeout,fn() => $this->cancel(new \Error('Operation timed out')));
+		$reference = \WeakReference::create($this);
+		$this->id = Loop::delay($timeout,static fn() : null => $reference->get()?->cancel(new \Error('Operation timed out')));
 		Loop::unreference($this->id);
 	}
 	public function __destruct(){

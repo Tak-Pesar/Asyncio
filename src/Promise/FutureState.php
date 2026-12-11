@@ -4,9 +4,10 @@ declare(strict_types = 1);
 
 namespace Tak\Asyncio\Promise;
 
+use Tak\Asyncio\Loop;
+
 final class FutureState {
 	public bool $isComplete = false;
-	public bool $finished = false;
 	public bool $ignore = false;
 	public mixed $result = null;
 	public ? \Closure $catch = null;
@@ -18,11 +19,11 @@ final class FutureState {
 		if($this->isComplete === false){
 			$this->result = $value;
 			$this->isComplete = true;
-			foreach($this->suspensions as $suspension){
+			$suspensions = $this->suspensions;
+			$this->suspensions = [];
+			foreach($suspensions as $suspension){
 				$suspension->resume($value);
 			}
-			$this->finished = true;
-			$this->suspensions = [];
 			if(is_null($this->finally) === false){
 				call_user_func($this->finally);
 			}
@@ -33,30 +34,32 @@ final class FutureState {
 	}
 	public function catch(\Closure $catch) : void {
 		$this->catch = $catch;
+		if($this->isComplete and is_null($this->error) === false){
+			Loop::queue($catch,$this->error);
+		}
 	}
 	public function finally(\Closure $finally) : void {
 		$this->finally = $finally;
+		if($this->isComplete){
+			Loop::queue($finally);
+		}
 	}
 	public function error(\Throwable $throwable) : void {
 		if($this->isComplete === false){
 			$this->error = $throwable;
 			$this->isComplete = true;
-			if(is_null($this->catch) === false){
-				foreach($this->suspensions as $suspension){
+			$suspensions = $this->suspensions;
+			$this->suspensions = [];
+			foreach($suspensions as $suspension){
+				if(is_null($this->catch) and $this->ignore === false){
+					$suspension->throw($throwable);
+				} else {
 					$suspension->resume();
 				}
-				call_user_func($this->catch,$throwable);
-			} else {
-				foreach($this->suspensions as $suspension){
-					if($this->ignore === false){
-						$suspension->throw($throwable);
-					} else {
-						$suspension->resume();
-					}
-				}
 			}
-			$this->finished = true;
-			$this->suspensions = [];
+			if(is_null($this->catch) === false){
+				call_user_func($this->catch,$throwable);
+			}
 			if(is_null($this->finally) === false){
 				call_user_func($this->finally);
 			}

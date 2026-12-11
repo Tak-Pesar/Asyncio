@@ -11,7 +11,9 @@ class Mutex {
 
 	public function __construct(int $locks = 1){
 		$this->pipe = new Pipe($locks);
-		$this->pipe->push(true);
+		for($i = 0;$i < max($locks,1);$i++){
+			$this->pipe->push(true);
+		}
 	}
 	public function acquire(float $timeout = -1) : object {
 		$this->pipe->pop($timeout);

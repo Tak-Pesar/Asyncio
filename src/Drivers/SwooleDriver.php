@@ -48,7 +48,7 @@ final class SwooleDriver implements Driver {
 		Coroutine::sleep(max($seconds,0.001));
 	}
 	public static function delay(float $seconds,callable $callback) : string {
-		$id = Timer::after(intval($seconds * 1000),function() use($callback,&$id) : void {
+		$id = Timer::after(max(1,intval($seconds * 1000)),function() use($callback,&$id) : void {
 			try {
 				call_user_func($callback,strval($id));
 			} finally {
@@ -59,20 +59,20 @@ final class SwooleDriver implements Driver {
 		return strval($id);
 	}
 	public static function repeat(float $seconds,callable $callback) : string {
-		$id = Timer::tick(intval($seconds * 1000),fn(int $timer_id) => call_user_func($callback,strval($timer_id)));
+		$id = Timer::tick(max(1,intval($seconds * 1000)),fn(int $timer_id) => call_user_func($callback,strval($timer_id)));
 		self::$registry[$id] = true;
 		return strval($id);
 	}
 	public static function queue(callable $callback,mixed ...$args) : void {
-		$id = Coroutine::create(function() use($callback,$args) : void {
-			$cid = Coroutine::getcid();
+		$id = uniqid('queue_');
+		self::$registry[$id] = true;
+		Coroutine::create(function() use($callback,$args,$id) : void {
 			try {
 				call_user_func_array($callback,$args);
 			} finally {
-				unset(self::$registry[$cid]);
+				unset(self::$registry[$id]);
 			}
 		});
-		self::$registry[$id] = true;
 	}
 	public static function defer(callable $callback) : string {
 		$id = uniqid('defer_');
@@ -152,6 +152,7 @@ final class SwooleDriver implements Driver {
 			}
 		} else if(ctype_digit($id) and Timer::exists(intval($id))){
 			Timer::clear(intval($id));
+			unset(self::$registry[intval($id)]);
 		} else if(ctype_digit($id) and Coroutine::exists(intval($id))){
 			Coroutine::cancel(intval($id));
 		}

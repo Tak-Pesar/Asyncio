@@ -42,7 +42,7 @@ final class TlsContext {
 				'cafile' => $this->caFile,
 				'ciphers' => $this->ciphers,
 				'capture_peer_cert' => true
-			]),
+			],static fn(mixed $value) : bool => is_null($value) === false),
 		];
 	}
 	public function toSwooleConfig() : array {
@@ -53,7 +53,7 @@ final class TlsContext {
 			'ssl_host_name' => $this->peerName,
 			'ssl_cafile' => $this->caFile,
 			'ssl_ciphers' => $this->ciphers
-		]);
+		],static fn(mixed $value) : bool => is_null($value) === false);
 	}
 }
 

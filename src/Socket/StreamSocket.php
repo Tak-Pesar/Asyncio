@@ -15,6 +15,7 @@ class StreamSocket {
 	private mixed $resource = null;
 	private array $pending = [];
 	private bool $encrypted = false;
+	private int $domain = AF_INET;
 
 	public function __construct(int $domain = AF_INET,int $type = SOCK_STREAM,int $protocol = SOL_TCP){
 		switch(Loop::name()){
@@ -26,6 +27,7 @@ class StreamSocket {
 				@socket_set_nonblock($this->socket);
 				break;
 		}
+		$this->domain = $domain;
 	}
 	public function bind(string $address,int $port) : bool {
 		$this->check($address,$port);
@@ -230,6 +232,23 @@ class StreamSocket {
 				}
 		}
 	}
+	public function checkLiveness() : bool {
+		if($this->isClosed()){
+			return false;
+		}
+		switch(Loop::name()){
+			case 'Swoole':
+				return $this->socket->checkLiveness();
+			case 'Revolt':
+				$buffer = strval(null);
+				$result = @socket_recv($this->socket,$buffer,1,MSG_PEEK | MSG_DONTWAIT);
+				if($result === false){
+					return in_array(socket_last_error($this->socket),array(SOCKET_EAGAIN,SOCKET_EWOULDBLOCK));
+				} else {
+					return $result > 0;
+				}
+		}
+	}
 	public function close() : bool {
 		switch(Loop::name()){
 			case 'Swoole':
@@ -334,12 +353,14 @@ class StreamSocket {
 		}
 	}
 	private function check(string $ip,int $port) : void {
-		if(filter_var($ip,FILTER_VALIDATE_IP) === false){
-			throw new \InvalidArgumentException('Invalid IP !');
-		}
-		$options = ['options'=>['min_range'=>0,'max_range'=>65535]];
-		if(filter_var($port,FILTER_VALIDATE_INT,$options) === false){
-			throw new \InvalidArgumentException('Invalid PORT !');
+		if($this->domain !== AF_UNIX){
+			if(filter_var($ip,FILTER_VALIDATE_IP) === false){
+				throw new \InvalidArgumentException('Invalid IP !');
+			}
+			$options = ['options'=>['min_range'=>0,'max_range'=>65535]];
+			if(filter_var($port,FILTER_VALIDATE_INT,$options) === false){
+				throw new \InvalidArgumentException('Invalid PORT !');
+			}
 		}
 	}
 	public function __destruct(){

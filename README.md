@@ -31,6 +31,7 @@
 - Compatible with **Revolt** and **Swoole**
 - Fiber-friendly async design
 - Non-blocking file, socket, and stream utilities
+- Native async drivers for **MySQL / MariaDB** , **PostgreSQL** , **Redis** , **MongoDB** and **SQLite** written in pure PHP
 - Lightweight helpers for building async-first applications
 - MIT licensed and easy to integrate into existing codebases
 
@@ -42,6 +43,7 @@
 - `revolt/event-loop : ^1.0`
 - Optional : `ext-swoole` for high-performance coroutine support
 - Optional : `ext-pcntl` for better signal handling
+- Optional : `ext-openssl` for TLS connections and the SHA-2 based MySQL authentication
 
 * * *
 
@@ -95,6 +97,71 @@ echo 'Future resolved successfully' , PHP_EOL;
 
 * * *
 
+## 🗄️ Databases
+
+The database layer speaks every wire protocol natively , it needs no `PDO` , `mysqli` , `pgsql` , `mongodb` , `redis` or `sqlite3` extension and no extra Composer package
+
+| Database | Scheme | Highlights |
+|------------|------------|------------|
+| MySQL / MariaDB | `mysql://` | `mysql_native_password` , `caching_sha2_password` , TLS , prepared statements , multiple result sets |
+| PostgreSQL | `postgresql://` | `SCRAM-SHA-256` , MD5 , TLS , simple and extended protocol , `LISTEN` / `NOTIFY` |
+| Redis | `redis://` , `rediss://` | RESP2 and RESP3 , pipelining , `MULTI` , Pub/Sub , push messages |
+| MongoDB | `mongodb://` | `OP_MSG` , native BSON , `SCRAM-SHA-1` / `SCRAM-SHA-256` , CRUD , cursors , bulk writes |
+| SQLite 3 | `sqlite:` | Pure PHP engine on the real file format , rollback journal , a subset of SQL |
+
+```php
+<?php
+
+require 'vendor/autoload.php';
+
+use Tak\Asyncio\Loop;
+
+use Tak\Asyncio\Database\Transaction;
+
+use function Tak\Asyncio\async;
+
+use function Tak\Asyncio\await;
+
+use function Tak\Asyncio\Database\connect;
+
+use function Tak\Asyncio\Database\pool;
+
+async(function() : void {
+    $db = connect('mysql://user:secret@127.0.0.1:3306/app');
+    $db->query('INSERT INTO users (name,age) VALUES (?,?)',['Tak',25]);
+    $statement = $db->prepare('SELECT name FROM users WHERE id = :id');
+    echo $statement->execute(['id'=>1])->value() , PHP_EOL;
+    $db->transaction(function(Transaction $transaction) : void {
+        $transaction->query('UPDATE accounts SET balance = balance - 10 WHERE id = ?',[1]);
+        $transaction->query('UPDATE accounts SET balance = balance + 10 WHERE id = ?',[2]);
+    });
+    $db->close();
+
+    $pool = pool('postgresql://user:secret@127.0.0.1/app',max : 5);
+    $futures = array();
+    foreach(range(1,10) as $number){
+        $futures []= async(fn() : mixed => $pool->query('SELECT $1::int , pg_sleep(0.2)',[$number])->value());
+    }
+    var_dump(await($futures));
+    $pool->close();
+
+    $redis = connect('redis://127.0.0.1:6379');
+    $redis->set('key','value','EX',60);
+    echo $redis->get('key') , PHP_EOL;
+    $redis->close();
+});
+
+Loop::run();
+```
+
+The same code runs unchanged on **Revolt** and on **Swoole**
+
+Known limits in short : the SQLite engine is cooperative rather than truly non-blocking on Revolt and supports a subset of SQL , the MongoDB driver talks to a single server without sessions or transactions , Redis Cluster and Sentinel are not handled
+
+Everything else , including configuration , TLS , streaming , cancellation , errors , the limits of every driver and what has been verified so far is described in [docs/database.md](docs/database.md)
+
+* * *
+
 ## 💈 Project Structure
 
 This package is autoloaded through PSR-4 with the `Tak\\Asyncio\\` namespace and includes helper files for :
@@ -103,8 +170,9 @@ This package is autoloaded through PSR-4 with the `Tak\\Asyncio\\` namespace and
 - `src/File/functions.php`
 - `src/Socket/functions.php`
 - `src/ByteStream/functions.php`
+- `src/Database/functions.php`
 
-That layout is ideal for helper-based async APIs that cover core runtime, file, socket, and stream operations
+That layout is ideal for helper-based async APIs that cover core runtime, file, socket, stream, and database operations
 
 * * *
 
@@ -116,6 +184,7 @@ Asyncio is built for developers who want a clean async layer without sacrificing
 - background workers
 - socket servers
 - file streaming
+- database-heavy services without blocking extensions
 - high-concurrency I/O
 - coroutine-based applications
 

@@ -47,8 +47,8 @@ final class Config {
 		}
 	}
 	public static function parse(string $dsn) : self {
-		if(preg_match('/^(?<scheme>[a-z0-9]+):(?<path>[^\/].*|\/\/\/.*|)$/i',$dsn,$match) and in_array(strtolower($match['scheme']),array('sqlite','sqlite3'))){
-			$path = str_starts_with($match['path'],'///') ? substr($match['path'],2) : $match['path'];
+		if(preg_match('/^sqlite3?:(?<path>.*)$/is',$dsn,$match)){
+			$path = str_starts_with($match['path'],'//') ? substr($match['path'],2) : $match['path'];
 			$query = array();
 			if(str_contains($path,chr(63))){
 				parse_str(substr($path,strpos($path,chr(63)) + 1),$query);

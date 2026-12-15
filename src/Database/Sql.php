@@ -66,8 +66,17 @@ abstract class Sql implements Connection , Executor {
 
 	abstract public function inTransaction() : bool;
 
-	protected function interrupt() : void {
+	protected function alive() : bool {
+		return $this->stream->isAlive();
+	}
+	protected function lost() : bool {
+		return $this->stream->isClosed();
+	}
+	protected function drop() : void {
 		$this->stream->close();
+	}
+	protected function interrupt() : void {
+		$this->drop();
 	}
 	protected function beginning(? string $isolation) : array {
 		return array(is_null($isolation) ? 'BEGIN' : 'BEGIN ISOLATION LEVEL '.$isolation);
@@ -75,7 +84,7 @@ abstract class Sql implements Connection , Executor {
 	public function connect(? Cancellation $cancellation = null) : void {
 		$this->run(function(Lock $lock) : void {
 			$this->closed = false;
-			if($this->stream->isAlive() === false){
+			if($this->alive() === false){
 				$this->establish();
 			}
 		},$cancellation);
@@ -148,22 +157,22 @@ abstract class Sql implements Connection , Executor {
 		}
 	}
 	public function isAlive() : bool {
-		return $this->stream->isAlive();
+		return $this->alive();
 	}
 	public function isClosed() : bool {
-		return $this->closed or $this->stream->isClosed();
+		return $this->closed or $this->lost();
 	}
 	public function isIdle() : bool {
-		return $this->transacting === false and $this->stream->isClosed() === false and $this->inTransaction() === false;
+		return $this->transacting === false and $this->lost() === false and $this->inTransaction() === false;
 	}
 	public function close() : void {
 		$this->closed = true;
-		if($this->stream->isClosed() === false){
+		if($this->lost() === false){
 			try {
 				$this->quit();
 			} catch(\Throwable){
 			}
-			$this->stream->close();
+			$this->drop();
 		}
 	}
 	public function getConfig() : Config {
@@ -171,7 +180,7 @@ abstract class Sql implements Connection , Executor {
 	}
 	private function inside(string $sql,array $parameters,int $mode,? Cancellation $cancellation = null) : mixed {
 		return $this->run(function(Lock $lock) use($sql,$parameters,$mode) : mixed {
-			if($this->stream->isClosed()){
+			if($this->lost()){
 				throw new ConnectionError('The connection was lost inside a transaction');
 			}
 			if($mode === self::PREPARE){
@@ -183,11 +192,11 @@ abstract class Sql implements Connection , Executor {
 		},$cancellation,$this->busy);
 	}
 	private function discard(string $sql) : void {
-		if($this->stream->isClosed() === false){
+		if($this->lost() === false){
 			Loop::queue(function() use($sql) : void {
 				try {
 					$this->run(function(Lock $lock) use($sql) : void {
-						if($this->stream->isClosed() === false){
+						if($this->lost() === false){
 							$this->forget($this->bind($sql,null)[0]);
 						}
 					},null,$this->transacting ? $this->busy : null);
@@ -202,7 +211,7 @@ abstract class Sql implements Connection , Executor {
 		return $this->rows($query,$values,$prepared || empty($values) === false);
 	}
 	private function ready() : void {
-		if($this->stream->isAlive() === false){
+		if($this->alive() === false){
 			if($this->closed){
 				throw new ConnectionError('The connection is closed');
 			}
@@ -339,7 +348,7 @@ abstract class Sql implements Connection , Executor {
 			$this->interrupt();
 			$done->await(new TimeoutCancellation($this->grace));
 		} catch(\Throwable){
-			$this->stream->close();
+			$this->drop();
 		}
 	}
 	protected function bind(string $sql,? array $parameters) : array {
@@ -416,12 +425,12 @@ abstract class Sql implements Connection , Executor {
 		return array(is_string($query) ? $query : $sql,$names,$positional,$native);
 	}
 	public function __destruct(){
-		if($this->stream->isClosed() === false){
+		if($this->lost() === false){
 			try {
 				$this->quit();
 			} catch(\Throwable){
 			}
-			$this->stream->close();
+			$this->drop();
 		}
 	}
 }

@@ -18,7 +18,6 @@ class StreamSocket {
 	private int $domain = AF_INET;
 
 	public function __construct(int $domain = AF_INET,int $type = SOCK_STREAM,int $protocol = SOL_TCP){
-		$this->domain = $domain;
 		switch(Loop::name()){
 			case 'Swoole':
 				$this->socket = new Socket($domain,$type,$protocol);
@@ -28,6 +27,7 @@ class StreamSocket {
 				@socket_set_nonblock($this->socket);
 				break;
 		}
+		$this->domain = $domain;
 	}
 	public function bind(string $address,int $port) : bool {
 		$this->check($address,$port);
@@ -353,15 +353,14 @@ class StreamSocket {
 		}
 	}
 	private function check(string $ip,int $port) : void {
-		if($this->domain === AF_UNIX){
-			return;
-		}
-		if(filter_var($ip,FILTER_VALIDATE_IP) === false){
-			throw new \InvalidArgumentException('Invalid IP !');
-		}
-		$options = ['options'=>['min_range'=>0,'max_range'=>65535]];
-		if(filter_var($port,FILTER_VALIDATE_INT,$options) === false){
-			throw new \InvalidArgumentException('Invalid PORT !');
+		if($this->domain !== AF_UNIX){
+			if(filter_var($ip,FILTER_VALIDATE_IP) === false){
+				throw new \InvalidArgumentException('Invalid IP !');
+			}
+			$options = ['options'=>['min_range'=>0,'max_range'=>65535]];
+			if(filter_var($port,FILTER_VALIDATE_INT,$options) === false){
+				throw new \InvalidArgumentException('Invalid PORT !');
+			}
 		}
 	}
 	public function __destruct(){

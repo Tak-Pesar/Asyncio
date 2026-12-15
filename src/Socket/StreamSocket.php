@@ -15,8 +15,10 @@ class StreamSocket {
 	private mixed $resource = null;
 	private array $pending = [];
 	private bool $encrypted = false;
+	private int $domain = AF_INET;
 
 	public function __construct(int $domain = AF_INET,int $type = SOCK_STREAM,int $protocol = SOL_TCP){
+		$this->domain = $domain;
 		switch(Loop::name()){
 			case 'Swoole':
 				$this->socket = new Socket($domain,$type,$protocol);
@@ -230,6 +232,23 @@ class StreamSocket {
 				}
 		}
 	}
+	public function checkLiveness() : bool {
+		if($this->isClosed()){
+			return false;
+		}
+		switch(Loop::name()){
+			case 'Swoole':
+				return $this->socket->checkLiveness();
+			case 'Revolt':
+				$buffer = strval(null);
+				$result = @socket_recv($this->socket,$buffer,1,MSG_PEEK | MSG_DONTWAIT);
+				if($result === false){
+					return in_array(socket_last_error($this->socket),array(SOCKET_EAGAIN,SOCKET_EWOULDBLOCK));
+				} else {
+					return $result > 0;
+				}
+		}
+	}
 	public function close() : bool {
 		switch(Loop::name()){
 			case 'Swoole':
@@ -334,6 +353,9 @@ class StreamSocket {
 		}
 	}
 	private function check(string $ip,int $port) : void {
+		if($this->domain === AF_UNIX){
+			return;
+		}
 		if(filter_var($ip,FILTER_VALIDATE_IP) === false){
 			throw new \InvalidArgumentException('Invalid IP !');
 		}

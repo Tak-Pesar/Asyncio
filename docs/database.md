@@ -488,14 +488,21 @@ The class has to implement `Tak\Asyncio\Database\Connection` , SQL drivers can e
 ## 🧪 Tests
 
 ```bash
-composer install
-
 php tests/run.php
 
 php tests/run.php mysql
 ```
 
-The runner needs no test framework. Servers are taken from the environment and tests of unreachable servers are skipped
+The runner needs no test framework and no Composer , it works offline. `tests/bootstrap.php` loads the library straight from `src` , so the code that is tested is always the code in this folder
+
+- With `ext-swoole` loaded nothing else is needed
+- On Revolt the event loop is taken from `vendor/revolt/event-loop` when it is there , otherwise point `ASYNCIO_REVOLT` at the `src` folder of any copy of `revolt/event-loop` on your disk
+
+```bash
+ASYNCIO_REVOLT=/path/to/revolt/event-loop/src php tests/run.php
+```
+
+Servers are taken from the environment and tests of unreachable servers are skipped , the tests never talk to anything outside `127.0.0.1` unless you point them there
 
 | Variable | Default |
 |------------|------------|
@@ -506,6 +513,7 @@ The runner needs no test framework. Servers are taken from the environment and t
 | `ASYNCIO_REDIS` | `redis://127.0.0.1:6379` |
 | `ASYNCIO_REDIS_AUTH` | `redis://:secret@127.0.0.1:6380/2` |
 | `ASYNCIO_REDIS_TLS` | `rediss://:secret@127.0.0.1:6381?verify=0` |
+| `ASYNCIO_REVOLT` | `src` folder of `revolt/event-loop` when it is not in `vendor` |
 | `ASYNCIO_TEST_DRIVER` | Fails the run when the loop is not `Revolt` / `Swoole` as expected |
 | `ASYNCIO_TEST_TIMEOUT` | Seconds per test , default `60` |
 

@@ -56,9 +56,10 @@ final class Resolver {
 		}
 		$this->hosts = is_array($hosts) ? self::normalizeHosts($hosts) : ($hosts ? self::hostsFile() : array());
 	}
-	public static function system() : array {
+	public static function system(? string $path = null) : array {
 		$config = array('servers'=>array(),'search'=>array(),'ndots'=>1,'rotate'=>false);
-		$lines = is_readable('/etc/resolv.conf') ? file('/etc/resolv.conf',FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) : array();
+		$path ??= '/etc/resolv.conf';
+		$lines = is_readable($path) ? file($path,FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) : array();
 		foreach($lines as $line){
 			$parts = preg_split('/\s+/',trim(strval(preg_replace('/[#;].*$/',strval(null),$line))),-1,PREG_SPLIT_NO_EMPTY);
 			$keyword = strtolower(strval(array_shift($parts)));
@@ -380,7 +381,12 @@ final class Resolver {
 				if($remaining <= 0){
 					throw new TimeoutError('The DNS server '.$address.' did not answer in time');
 				}
-				$data = $socket->read(null,$remaining,0,$cancellation);
+				try {
+					$data = $socket->read(null,$remaining,0,$cancellation);
+				} catch(TimeoutError $error){
+					$cancellation?->throwIfCancelled();
+					throw new TimeoutError('The DNS server '.$address.' did not answer in time',0,$error);
+				}
 				if($data === false){
 					throw new DnsError('The DNS server '.$address.' is not reachable');
 				} else if(strlen($data) >= 12 and unpack('n',$data)[1] === $id){

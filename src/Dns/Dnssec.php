@@ -56,12 +56,21 @@ final class Dnssec {
 		}
 		$name = Message::encodeName($owner);
 		$data = substr($signature->raw,0,18).Message::encodeName(strtolower($fields['signer']));
-		$values = array_unique(array_map(static fn(Record $record) : string => $record->raw,$records));
+		$values = array_unique(array_map(self::canonical(...),$records));
 		usort($values,strcmp(...));
 		foreach($values as $raw){
 			$data .= $name.pack('nnNn',$fields['typeCovered'],1,$fields['originalTtl'],strlen($raw)).$raw;
 		}
 		return $data;
+	}
+	public static function canonical(Record $record) : string {
+		return match($record->type){
+			Record::NS , Record::CNAME , Record::PTR , Record::DNAME => strtolower($record->raw),
+			Record::MX => substr($record->raw,0,2).strtolower(substr($record->raw,2)),
+			Record::SRV => substr($record->raw,0,6).strtolower(substr($record->raw,6)),
+			Record::SOA => strtolower(substr($record->raw,0,-20)).substr($record->raw,-20),
+			default => $record->raw
+		};
 	}
 	public static function verify(array $records,Record $signature,array $keys,? int $now = null) : bool {
 		$fields = $signature->data;

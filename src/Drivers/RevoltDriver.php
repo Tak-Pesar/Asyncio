@@ -16,7 +16,9 @@ final class RevoltDriver implements Driver {
 
 	public static function sleep(float $seconds) : void {
 		$suspension = EventLoop::getSuspension();
-		EventLoop::delay($seconds,static fn() : null => $suspension->resume());
+		EventLoop::delay($seconds,static function() use($suspension) : void {
+			$suspension->resume();
+		});
 		$suspension->suspend();
 	}
 	public static function delay(float $seconds,callable $callback) : string {
@@ -103,7 +105,9 @@ final class RevoltDriver implements Driver {
 				EventLoop::run();
 			} finally {
 				self::$running = false;
-				array_map(static fn(Suspension $blocked) : null => $blocked->resume(),self::$waiters);
+				array_map(static function(Suspension $blocked) : void {
+					$blocked->resume();
+				},self::$waiters);
 			}
 		}
 	}

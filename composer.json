@@ -27,6 +27,7 @@
             "src/functions.php",
             "src/File/functions.php",
             "src/Socket/functions.php",
+            "src/Dns/functions.php",
             "src/ByteStream/functions.php",
             "src/Database/functions.php"
         ]

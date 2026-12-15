@@ -54,7 +54,10 @@ abstract class Suite {
 	}
 	static public function cleanup() : void {
 		foreach(self::$servers as $server){
-			$server->close();
+			try {
+				$server->close();
+			} catch(\Throwable){
+			}
 		}
 		self::$servers = array();
 	}
@@ -157,6 +160,61 @@ function relay(string $dsn,int $chunk = 0,float $pause = 0,? \Closure $tap = nul
 	$parts = parse_url($dsn);
 	$auth = isset($parts['user']) ? rawurlencode(rawurldecode($parts['user'])).(isset($parts['pass']) ? chr(58).rawurlencode(rawurldecode($parts['pass'])) : strval(null)).chr(64) : strval(null);
 	return $parts['scheme'].'://'.$auth.'127.0.0.1:'.$port.($parts['path'] ?? strval(null)).(isset($parts['query']) ? chr(63).$parts['query'] : strval(null));
+}
+
+function certificates() : array {
+	static $files = null;
+	if(is_null($files) === false){
+		return $files;
+	}
+	extension_loaded('openssl') || skip('The openssl extension is not loaded');
+	$directory = sys_get_temp_dir().DIRECTORY_SEPARATOR.'asyncio-certs-'.getmypid();
+	is_dir($directory) || mkdir($directory,0700,true);
+	$config = $directory.DIRECTORY_SEPARATOR.'openssl.cnf';
+	file_put_contents($config,implode(chr(10),array(
+		'[req]','default_bits = 2048','distinguished_name = dn','[dn]',
+		'[ca]','basicConstraints = critical,CA:TRUE','keyUsage = critical,keyCertSign,cRLSign','subjectKeyIdentifier = hash',
+		'[server]','basicConstraints = CA:FALSE','keyUsage = critical,digitalSignature,keyEncipherment','extendedKeyUsage = serverAuth','subjectAltName = DNS:localhost,DNS:*.asyncio.test,DNS:asyncio.test,IP:127.0.0.1,IP:::1',
+		'[other]','basicConstraints = CA:FALSE','extendedKeyUsage = serverAuth','subjectAltName = DNS:other.test',
+		'[client]','basicConstraints = CA:FALSE','keyUsage = critical,digitalSignature','extendedKeyUsage = clientAuth'
+	)));
+	$make = static function(string $name,string $section,? array $issuer) use($directory,$config) : array {
+		$key = openssl_pkey_new(array('private_key_type'=>OPENSSL_KEYTYPE_EC,'curve_name'=>'prime256v1','config'=>$config));
+		$request = openssl_csr_new(array('commonName'=>$name),$key,array('config'=>$config,'digest_alg'=>'sha256'));
+		$certificate = openssl_csr_sign($request,$issuer['certificate'] ?? null,$issuer['key'] ?? $key,2,array('config'=>$config,'digest_alg'=>'sha256','x509_extensions'=>$section),random_int(1,PHP_INT_MAX));
+		$files = array('cert'=>$directory.DIRECTORY_SEPARATOR.$name.'.pem','key'=>$directory.DIRECTORY_SEPARATOR.$name.'.key');
+		openssl_x509_export_to_file($certificate,$files['cert']);
+		openssl_pkey_export_to_file($key,$files['key'],null,array('config'=>$config));
+		return $files + array('certificate'=>$certificate,'key_object'=>$key);
+	};
+	$sign = static fn(array $entry) : array => array('certificate'=>$entry['certificate'],'key'=>$entry['key_object']);
+	$ca = $make('asyncio-ca','ca',null);
+	$rogue = $make('rogue-ca','ca',null);
+	$server = $make('localhost','server',$sign($ca));
+	$other = $make('other.test','other',$sign($ca));
+	$client = $make('asyncio-client','client',$sign($ca));
+	$stranger = $make('stranger','client',$sign($rogue));
+	register_shutdown_function(static function() use($directory) : void {
+		array_map(unlink(...),glob($directory.DIRECTORY_SEPARATOR.'*'));
+		@rmdir($directory);
+	});
+	return $files = array(
+		'ca'=>$ca['cert'],'rogue'=>$rogue['cert'],
+		'cert'=>$server['cert'],'key'=>$server['key'],
+		'other_cert'=>$other['cert'],'other_key'=>$other['key'],
+		'client_cert'=>$client['cert'],'client_key'=>$client['key'],
+		'stranger_cert'=>$stranger['cert'],'stranger_key'=>$stranger['key'],
+		'fingerprint'=>openssl_x509_fingerprint($server['certificate'],'sha256')
+	);
+}
+
+function eventually(callable $condition,float $timeout = 2,string $message = 'The condition never became true') : void {
+	$deadline = microtime(true) + $timeout;
+	while($condition() == false){
+		microtime(true) > $deadline and throw new Failed($message);
+		delay(0.002);
+	}
+	Suite::$assertions++;
 }
 
 function memory(callable $callback) : int {

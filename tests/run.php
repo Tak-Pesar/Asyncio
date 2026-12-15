@@ -18,14 +18,7 @@ ini_set('memory_limit','-1');
 
 set_error_handler(fn(int $level,string $message,string $file,int $line) : bool => (error_reporting() & $level) ? throw new \ErrorException($message,0,$level,$file,$line) : false);
 
-$autoload = array_filter(array(getenv('ASYNCIO_AUTOLOAD') ?: null,dirname(__DIR__).'/vendor/autoload.php',dirname(__DIR__,3).'/autoload.php'),fn(? string $path) : bool => is_null($path) === false and is_file($path));
-
-if(empty($autoload)){
-	fwrite(STDERR,'The composer autoloader was not found , install the dependencies or set ASYNCIO_AUTOLOAD'.PHP_EOL);
-	exit(2);
-}
-
-require current($autoload);
+require __DIR__.DIRECTORY_SEPARATOR.'bootstrap.php';
 
 require __DIR__.DIRECTORY_SEPARATOR.'Support.php';
 

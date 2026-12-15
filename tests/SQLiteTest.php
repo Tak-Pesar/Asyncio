@@ -729,7 +729,7 @@ test('sqlite : rolls back hot journals left by crashed writers',function() : voi
 	same(array('ok'),$db->query('PRAGMA integrity_check')->column());
 	$db->close();
 	truthy(file_get_contents($path) === $before and is_file($path.'-journal') === false);
-	$autoload = dirname((new \ReflectionClass(\Composer\Autoload\ClassLoader::class))->getFileName(),2).DIRECTORY_SEPARATOR.'autoload.php';
+	$autoload = __DIR__.DIRECTORY_SEPARATOR.'bootstrap.php';
 	$path = scratch('crash');
 	$db = new SQLite('sqlite:'.$path.'?page_size=512');
 	$db->query('CREATE TABLE c (id INTEGER PRIMARY KEY, batch INT, v TEXT)');

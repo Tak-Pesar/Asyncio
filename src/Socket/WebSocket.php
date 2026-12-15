@@ -231,7 +231,7 @@ class WebSocket {
 		$frame = chr(0x80 | ($opcode & 0x0F));
 		if($len <= 125){
 			$frame .= chr(intval($masked ? 0x80 : 0x00) | $len);
-		} elseif($len <= 65535){
+		} else if($len <= 65535){
 			$frame .= chr(intval($masked ? 0x80 : 0x00) | 126).pack('n',$len);
 		} else {
 			$frame .= chr(intval($masked ? 0x80 : 0x00) | 127).pack('J',$len);
@@ -255,7 +255,7 @@ class WebSocket {
 			$ext = $this->readExact(2,$timeout);
 			if($ext === false) return false;
 			$len = unpack('n',$ext)[true];
-		} elseif($len === 127){
+		} else if($len === 127){
 			$ext = $this->readExact(8,$timeout);
 			if($ext === false) return false;
 			$len = unpack('J',$ext)[true];

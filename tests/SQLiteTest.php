@@ -739,11 +739,16 @@ test('sqlite : rolls back hot journals left by crashed writers',function() : voi
 	$db->close();
 	$code = 'require '.var_export($autoload,true).'; Tak\Asyncio\async(function() : void { $db = new Tak\Asyncio\Database\SQLite('.var_export('sqlite:'.$path,true).'); for($batch = $db->query("SELECT batches FROM progress")->value();;$batch++){ $db->transaction(function($transaction) use($batch) : void { for($i = 0;$i < 150;$i++){ $transaction->execute("INSERT INTO c (batch,v) VALUES (?,?)",array($batch,str_repeat(chr(97 + $i % 26),$i * 7 % 400))); } $transaction->execute("DELETE FROM c WHERE batch < ? AND id % 3 = 0",array($batch - 2)); $transaction->execute("UPDATE progress SET batches = batches + 1"); }); } }); Tak\Asyncio\Loop::run();';
 	$hot = 0;
+	$patience = 1;
+	$pending = static function() use($path) : bool {
+		clearstatcache(true,$path.'-journal');
+		return (is_file($path.'-journal') and bin2hex(strval(file_get_contents($path.'-journal',false,null,0,8))) === 'd9d505f920a163d7');
+	};
 	for($round = 0;$round < 10;$round++){
 		$child = $spawn($code);
-		delay(0.12 + mt_rand(0,200) / 1000);
+		delay((0.12 + mt_rand(0,200) / 1000) * $patience);
 		$kill($child);
-		$hot += intval(is_file($path.'-journal') and filesize($path.'-journal') > 512);
+		$hot += intval($pending());
 		if($round % 2 === 0){
 			$native = native($path);
 			same('ok',$native->querySingle('PRAGMA integrity_check'));
@@ -756,9 +761,20 @@ test('sqlite : rolls back hot journals left by crashed writers',function() : voi
 			$db->close();
 		}
 		same(array($state['b'],0),array($state['d'],$state['late']));
-		truthy(is_file($path.'-journal') === false);
+		truthy($pending() === false);
+		$patience = $state['b'] > 0 ? 1 : min(16,$patience * 2);
 	}
 	truthy($state['b'] > 0);
+	file_put_contents($path.'-journal',str_repeat(chr(0),4096));
+	$db = new SQLite('sqlite:'.$path);
+	same(array('ok'),$db->query('PRAGMA integrity_check')->column());
+	same($state['b'],$db->query('SELECT batches FROM progress')->value());
+	truthy(is_file($path.'-journal') and $pending() === false);
+	$db->query('UPDATE progress SET batches = batches + 1');
+	clearstatcache(true,$path.'-journal');
+	truthy(is_file($path.'-journal') === false);
+	same($state['b'] + 1,$db->query('SELECT batches FROM progress')->value());
+	$db->close();
 });
 
 test('sqlite : waits for file locks and long scans without blocking the loop',function() : void {

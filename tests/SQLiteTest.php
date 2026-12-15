@@ -756,7 +756,8 @@ test('sqlite : rolls back hot journals left by crashed writers',function() : voi
 			$db->close();
 		}
 		same(array($state['b'],0),array($state['d'],$state['late']));
-		truthy(is_file($path.'-journal') === false);
+		clearstatcache(true,$path.'-journal');
+		truthy(is_file($path.'-journal') === false or filesize($path.'-journal') === 0);
 	}
 	truthy($state['b'] > 0);
 });

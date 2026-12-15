@@ -45,6 +45,9 @@ final class Connector {
 			$this->stats['failed']++;
 			throw new ConnectError($error->getMessage(),0,$error);
 		}
+		if(is_null($tls) === false and is_null($tls->peerName)){
+			$tls = $tls->withPeerName($host);
+		}
 		$portable = boolval(Loop::name() === 'Swoole' and ($tls?->requiresStream() or array_filter($this->proxies,static fn(Proxy $proxy) : bool => boolval($proxy->tls?->requiresStream()))));
 		$addresses = array_slice($addresses,0,max(1,$this->maxAddresses));
 		$failure = null;
@@ -71,11 +74,7 @@ final class Connector {
 					$proxy->tunnel($socket,$target[0],$target[1],$remaining(),$cancellation);
 				}
 				if(is_null($tls) === false){
-					$context = clone $tls;
-					if(is_null($context->peerName) and filter_var($host,FILTER_VALIDATE_IP) === false){
-						$context->peerName = $host;
-					}
-					$socket->setupTls($context,false,$remaining(),$cancellation);
+					$socket->setupTls($tls,false,$remaining(),$cancellation);
 				}
 				$this->stats['connected']++;
 				return $socket;

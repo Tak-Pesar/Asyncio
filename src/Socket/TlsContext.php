@@ -61,8 +61,11 @@ final class TlsContext {
 		$context->alpn = $protocols;
 		return $context;
 	}
+	public function isAddress() : bool {
+		return is_null($this->peerName) === false and filter_var($this->peerName,FILTER_VALIDATE_IP) !== false;
+	}
 	public function requiresStream(bool $server = false) : bool {
-		return boolval($server or $this->alpn or $this->sniCertificates or $this->fingerprint or $this->capturePeer);
+		return boolval($server or $this->alpn or $this->sniCertificates or $this->fingerprint or $this->capturePeer or ($this->verifyPeerName and $this->isAddress()));
 	}
 	public function getCryptoMethod(bool $server = false) : int {
 		$versions = array(
@@ -95,7 +98,7 @@ final class TlsContext {
 				'ciphers' => $this->ciphers,
 				'security_level' => $this->securityLevel,
 				'alpn_protocols' => empty($this->alpn) ? null : implode(chr(44),$this->alpn),
-				'SNI_enabled' => true,
+				'SNI_enabled' => $server or $this->isAddress() === false,
 				'SNI_server_certs' => ($server and $this->sniCertificates) ? $this->sniCertificates : null,
 				'peer_fingerprint' => is_null($this->fingerprint) ? null : array('sha256'=>strtolower(str_replace(chr(58),strval(null),$this->fingerprint))),
 				'disable_compression' => true,

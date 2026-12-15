@@ -16,6 +16,12 @@ use Tak\Asyncio\Dns\Resolver;
 
 use Tak\Asyncio\Dns\DnsError;
 
+use Tak\Asyncio\Http\Request;
+
+use Tak\Asyncio\Http\Response;
+
+use Tak\Asyncio\Http\Server as HttpServer;
+
 use Tak\Asyncio\Socket\Server;
 
 use Tak\Asyncio\Socket\TlsContext;
@@ -371,6 +377,38 @@ test('dns : queries over TLS and verifies the certificate of the server',functio
 	same('192.0.2.1',$named->query('example.test')[0]->data);
 	throws(DnsError::class,fn() : array => resolverFor($port,servers : array('tls://127.0.0.1:'.$port.'#wrong.test'),tls : new TlsContext(caFile : $files['ca']),attempts : 1)->query('example.test'),'TLS handshake failed');
 	throws(DnsError::class,fn() : array => resolverFor($port,servers : array('tls://127.0.0.1:'.$port.'#localhost'),attempts : 1)->query('example.test'),'TLS handshake failed');
+});
+
+test('dns : queries over HTTPS through the HTTP client on HTTP/2 and HTTP/1.1',function() : void {
+	$files = certificates();
+	$log = array();
+	$zone = zone(array(Record::create('example.test','A',60,'192.0.2.1'),Record::create('example.test','TXT',60,str_repeat('long text ',120)),Record::create('v6.example.test','AAAA',60,'2001:db8::1')),$log);
+	$seen = array();
+	$handler = function(Request $request) use($zone,& $seen) : Response {
+		$seen []= $request->getMethod().chr(32).$request->getUri()->path.chr(32).$request->getVersion().chr(32).$request->getHeader('content-type');
+		if($request->getUri()->path !== '/dns-query'){
+			return Response::text('Not Found',404);
+		}
+		return new Response(200,array('content-type'=>'application/dns-message'),$zone(Message::decode($request->text()),'https')->encode());
+	};
+	foreach(array(true,false) as $http2){
+		$server = (new HttpServer($handler,http2 : $http2))->listen('127.0.0.1',0,new TlsContext(certificateFile : $files['cert'],privateKeyFile : $files['key']));
+		Suite::$servers []= $server;
+		$seen = $log = array();
+		$resolver = resolverFor(0,servers : array('https://localhost:'.$server->getPort().'/dns-query'),tls : new TlsContext(caFile : $files['ca']),bootstrap : array('localhost'=>'127.0.0.1'));
+		same('192.0.2.1',$resolver->query('example.test')[0]->data);
+		same(array('POST /dns-query '.($http2 ? '2' : '1.1').' application/dns-message'),$seen);
+		same(1200,strlen(implode((array) $resolver->query('example.test','TXT')[0]->data)));
+		same(array('192.0.2.1'),$resolver->resolve('example.test'));
+		same(array('2001:db8::1'),$resolver->resolve('v6.example.test'));
+		same(array(),$resolver->query('missing.example.test'));
+		same($http2 ? 1 : 2,$server->getStats()['connections'],'Queries share connections '.($http2 ? 'h2' : 'h1'));
+		truthy(in_array('https example.test TXT',$log,true) and in_array('https v6.example.test AAAA',$log,true));
+		$direct = resolverFor(0,servers : array('https://127.0.0.1:'.$server->getPort().'/dns-query'),tls : new TlsContext(caFile : $files['ca']));
+		same('192.0.2.1',$direct->query('example.test')[0]->data);
+		throws(DnsError::class,fn() : array => resolverFor(0,servers : array('https://127.0.0.1:'.$server->getPort().'/other'),tls : new TlsContext(caFile : $files['ca']),attempts : 1)->query('example.test'),'status 404');
+		throws(DnsError::class,fn() : array => resolverFor(0,servers : array('https://127.0.0.1:'.$server->getPort().'/dns-query'),attempts : 1)->query('example.test'));
+	}
 });
 
 function signer(string $zone,int $algorithm,int $flags = 257) : array {

@@ -343,7 +343,7 @@ abstract class Sql implements Connection , Executor {
 		}
 	}
 	protected function bind(string $sql,? array $parameters) : array {
-		if(is_array($parameters) and (empty($parameters) or (array_is_list($parameters) and ($this->placeholder === 'question' or str_contains($sql,chr(63)) === false or preg_match('/\$\d/',$sql))))){
+		if(is_array($parameters) and (empty($parameters) or (array_is_list($parameters) and ($this->placeholder === 'question' or str_contains($sql,chr(63)) === false)))){
 			return array($sql,$parameters);
 		}
 		if(array_key_exists($sql,$this->parsed) === false){
@@ -352,7 +352,10 @@ abstract class Sql implements Connection , Executor {
 			}
 			$this->parsed[$sql] = $this->parse($sql);
 		}
-		list($query,$names,$positional) = $this->parsed[$sql];
+		list($query,$names,$positional,$native) = $this->parsed[$sql];
+		if($native){
+			return array($sql,is_null($parameters) ? array() : array_values($parameters));
+		}
 		if(is_null($parameters)){
 			return array($query,array());
 		}
@@ -378,14 +381,18 @@ abstract class Sql implements Connection , Executor {
 		$names = array();
 		$index = array();
 		$positional = 0;
+		$native = false;
 		if($this->backslashes){
 			$pattern = '~\'(?:[^\'\\\\]|\\\\.|\'\')*\'|"(?:[^"\\\\]|\\\\.|"")*"|`(?:[^`]|``)*`|--[^\n]*|\#[^\n]*|/\*.*?\*/|:=|\?|:(?<name>[A-Za-z_][A-Za-z0-9_]*)~s';
 		} else {
-			$pattern = '~[eE]\'(?:[^\'\\\\]|\\\\.|\'\')*\'|\'(?:[^\']|\'\')*\'|"(?:[^"]|"")*"|--[^\n]*|/\*.*?\*/|\$(?<tag>[A-Za-z_]*)\$.*?\$\k<tag>\$|::|\?\?|\?|:(?<name>[A-Za-z_][A-Za-z0-9_]*)~s';
+			$pattern = '~[eE]\'(?:[^\'\\\\]|\\\\.|\'\')*\'|\'(?:[^\']|\'\')*\'|"(?:[^"]|"")*"|--[^\n]*|/\*.*?\*/|\$(?<tag>[A-Za-z_]*)\$.*?\$\k<tag>\$|\$\d+|::|\?\?|\?|:(?<name>[A-Za-z_][A-Za-z0-9_]*)~s';
 		}
-		$query = preg_replace_callback($pattern,function(array $match) use(&$names,&$index,&$positional) : string {
+		$query = preg_replace_callback($pattern,function(array $match) use(&$names,&$index,&$positional,&$native) : string {
 			$token = $match[0];
-			if($token === chr(63)){
+			if($token[0] === chr(36) and ctype_digit(substr($token,1))){
+				$native = true;
+				return $token;
+			} else if($token === chr(63)){
 				$positional++;
 				return $this->placeholder === 'question' ? $token : chr(36).$positional;
 			} else if($token === chr(63).chr(63)){
@@ -406,7 +413,7 @@ abstract class Sql implements Connection , Executor {
 				return $token;
 			}
 		},$sql);
-		return array(is_string($query) ? $query : $sql,$names,$positional);
+		return array(is_string($query) ? $query : $sql,$names,$positional,$native);
 	}
 	public function __destruct(){
 		if($this->stream->isClosed() === false){

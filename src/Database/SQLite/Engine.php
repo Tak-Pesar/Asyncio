@@ -450,6 +450,9 @@ final class Engine {
 		return false;
 	}
 	private function candidates(array $table,string $alias,? array $where) : \Generator {
+		if($this->pager->count === 0){
+			return;
+		}
 		$equalities = array();
 		foreach(self::conjuncts($where) as $node){
 			if($node[0] === 'binary' and $node[1] === chr(61)){
@@ -1755,7 +1758,7 @@ final class Engine {
 				$leaves[$depth] = true;
 			}
 		};
-		$trees = array('sqlite_master'=>array(1,true,null));
+		$trees = $this->pager->count === 0 ? array() : array('sqlite_master'=>array(1,true,null));
 		foreach($this->schema['tables'] as $key => $table){
 			if($key !== 'sqlite_master' and $table['root'] > 0){
 				$trees['table '.$table['name']] = array($table['root'],true,null);

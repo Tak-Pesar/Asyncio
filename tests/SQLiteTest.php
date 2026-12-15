@@ -541,6 +541,32 @@ test('sqlite : extends databases created by native SQLite and refuses what it ca
 	same(8,throws(QueryError::class,fn() : object => $readonly->query('DELETE FROM users'),'readonly')->getCode());
 });
 
+test('sqlite : reads the schema of a database that has no pages yet',function() : void {
+	foreach(array(scratch('empty'),':memory:') as $path){
+		$db = new SQLite('sqlite:'.$path);
+		same(null,$db->query('SELECT name FROM sqlite_master WHERE type = \'table\' AND name = \'missing\'')->first());
+		same(array(),$db->query('SELECT * FROM sqlite_schema')->all());
+		same(0,$db->query('SELECT COUNT(*) FROM sqlite_master')->value());
+		same(array(),$db->query('PRAGMA table_info(missing)')->all());
+		same('ok',$db->query('PRAGMA integrity_check')->value());
+		$db->query('CREATE TABLE IF NOT EXISTS first (id BIGINT NOT NULL DEFAULT 0)');
+		same('first',$db->query('SELECT name FROM sqlite_master WHERE type = \'table\' AND name = \'first\'')->value());
+		$db->close();
+	}
+	touch(scratch('blank'));
+	$db = new SQLite('sqlite:'.scratch('blank',false));
+	$transaction = $db->begin();
+	same(0,$transaction->query('SELECT COUNT(*) FROM sqlite_master')->value());
+	$transaction->rollback();
+	$db->close();
+	if(class_exists(\SQLite3::class)){
+		$native = native(scratch('empty',false));
+		same('ok',$native->querySingle('PRAGMA integrity_check'));
+		same('first',$native->querySingle('SELECT name FROM sqlite_master'));
+		$native->close();
+	}
+});
+
 test('sqlite : commits , rolls back and nests transactions atomically',function() : void {
 	$path = scratch('transactions');
 	$db = new SQLite('sqlite:'.$path);

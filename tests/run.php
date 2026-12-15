@@ -33,6 +33,13 @@ foreach(glob(__DIR__.DIRECTORY_SEPARATOR.'*Test.php') as $file){
 	require $file;
 }
 
+$expected = getenv('ASYNCIO_TEST_DRIVER') ?: null;
+
+if(is_null($expected) === false and strcasecmp($expected,Loop::name()) !== 0){
+	fwrite(STDERR,'The tests were expected to run on the '.$expected.' driver but the loop picked '.Loop::name().PHP_EOL);
+	exit(2);
+}
+
 $filter = $argv[1] ?? null;
 
 $counts = array('passed'=>0,'failed'=>0,'skipped'=>0);

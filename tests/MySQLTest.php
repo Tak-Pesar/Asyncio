@@ -76,6 +76,19 @@ foreach(array('mysql','mariadb') as $server){
 		$db->close();
 	});
 
+	test($server.' : connects over a unix socket',function() use($server) : void {
+		$db = new MySQL(Suite::dsn($server));
+		$path = strval($db->query('SELECT @@socket')->value());
+		$db->close();
+		if($path === strval(null) or @filetype($path) !== 'socket'){
+			skip('The server socket is not on this machine');
+		}
+		$local = new MySQL(swap(Suite::dsn($server),['host'=>'localhost','options'=>['socket'=>$path]]));
+		same(7,$local->query('SELECT ? + 4',[3])->value());
+		same($path,$local->getConfig()->socket);
+		$local->close();
+	});
+
 	test($server.' : decodes the text and binary protocols the same way',function() use($server) : void {
 		$db = new MySQL(Suite::dsn($server));
 		$db->query('DROP TABLE IF EXISTS asyncio_types');

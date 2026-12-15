@@ -83,6 +83,7 @@ final class Pager {
 		$this->lock = self::NONE;
 		$this->cache = array();
 		$this->dirty = array();
+		$this->memory = array();
 		$this->counter = -1;
 	}
 	public function begin(bool $write) : bool {
@@ -230,28 +231,46 @@ final class Pager {
 					return;
 				}
 			}
-			list(,$records,$nonce,$pages,$sector,$pageSize) = unpack('N5',$header,8);
 			$size = filesize($journal);
-			$sector = $sector < 32 ? self::SECTOR : $sector;
-			if($pageSize < 512 or $pageSize > 65536){
+			$offset = 0;
+			$pages = null;
+			$pageSize = 0;
+			while($offset + 28 <= $size){
+				fseek($handle,$offset);
+				$header = fread($handle,28);
+				if(strlen($header) < 28 or bin2hex(substr($header,0,8)) !== self::JOURNAL){
+					break;
+				}
+				list(,$records,$nonce,$original,$sector,$length) = unpack('N5',$header,8);
+				$sector = ($sector < 32 or $sector > 65536) ? self::SECTOR : $sector;
+				if($length < 512 or $length > 65536 or ($pageSize !== 0 and $length !== $pageSize)){
+					break;
+				}
+				$pageSize = $length;
+				$pages ??= $original;
+				$offset += $sector;
+				if($records === 0xffffffff){
+					$records = intdiv($size - $offset,$pageSize + 8);
+				}
+				fseek($handle,$offset);
+				for($i = 0;$i < $records;$i++){
+					$entry = fread($handle,$pageSize + 8);
+					if(strlen($entry) < $pageSize + 8){
+						break 2;
+					}
+					$number = unpack('N',$entry)[1];
+					$data = substr($entry,4,$pageSize);
+					if(unpack('N',$entry,$pageSize + 4)[1] !== self::checksum($data,$nonce) or $number === 0){
+						break 2;
+					}
+					fseek($this->handle,($number - 1) * $pageSize);
+					self::put($this->handle,$data);
+					$offset += $pageSize + 8;
+				}
+				$offset = intdiv($offset + $sector - 1,$sector) * $sector;
+			}
+			if(is_null($pages)){
 				return;
-			}
-			if($records === 0xffffffff or $records === 0){
-				$records = intdiv($size - $sector,$pageSize + 8);
-			}
-			fseek($handle,$sector);
-			for($i = 0;$i < $records;$i++){
-				$entry = fread($handle,$pageSize + 8);
-				if(strlen($entry) < $pageSize + 8){
-					break;
-				}
-				$number = unpack('N',$entry)[1];
-				$data = substr($entry,4,$pageSize);
-				if(unpack('N',$entry,$pageSize + 4)[1] !== self::checksum($data,$nonce) or $number === 0){
-					break;
-				}
-				fseek($this->handle,($number - 1) * $pageSize);
-				self::put($this->handle,$data);
 			}
 			fflush($this->handle);
 			ftruncate($this->handle,$pages * $pageSize);

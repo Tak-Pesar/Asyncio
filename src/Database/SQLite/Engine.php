@@ -836,34 +836,62 @@ final class Engine {
 			return;
 		}
 		$aliases = array_keys($sources);
-		$inner = array();
-		$conditions = array();
+		$plans = array();
 		foreach($from as $level => $source){
-			$conditions[$level] = is_null($source['on']) ? null : $this->resolve($source['on'],$sources);
-			if($level > 0){
-				$inner[$level] = iterator_to_array($this->candidates($sources[$aliases[$level]],$aliases[$level],null),false);
+			if($level === 0){
+				continue;
 			}
+			$alias = $aliases[$level];
+			$condition = is_null($source['on']) ? null : $this->resolve($source['on'],$sources);
+			$plan = array('alias'=>$alias,'condition'=>$condition,'left'=>$source['join'] === 'left','rows'=>array(),'probe'=>null,'hash'=>array());
+			$earlier = array_slice($aliases,0,$level);
+			foreach(array_merge(self::conjuncts($condition),$plan['left'] ? array() : self::conjuncts($where)) as $node){
+				if($node[0] === 'binary' and $node[1] === chr(61) and $node[2][0] === 'field' and $node[3][0] === 'field' and $node[2][3] === $node[3][3]){
+					foreach(array(array($node[2],$node[3]),array($node[3],$node[2])) as list($inner,$outer)){
+						if($inner[1] === $alias and in_array($outer[1],$earlier,true)){
+							$plan['probe'] = array($inner,$outer);
+							break 2;
+						}
+					}
+				}
+			}
+			foreach($this->candidates($sources[$alias],$alias,$where) as $values){
+				if(is_null($plan['probe'])){
+					$plan['rows'] []= $values;
+				} else if(is_null($values[$plan['probe'][0][2]] ?? null) === false){
+					$plan['hash'][Expression::key($values[$plan['probe'][0][2]])] []= $values;
+				}
+			}
+			$plans[$level] = $plan;
 		}
-		foreach($this->candidates($sources[$aliases[0]],$aliases[0],count($from) === 1 ? $where : null) as $values){
-			yield from $this->nest($from,$aliases,$inner,$conditions,1,array($aliases[0]=>$values));
+		foreach($this->candidates($sources[$aliases[0]],$aliases[0],$where) as $values){
+			yield from $this->nest($plans,1,array($aliases[0]=>$values));
 		}
 	}
-	private function nest(array $from,array $aliases,array $inner,array $conditions,int $level,array $rows) : \Generator {
-		if($level === count($from)){
+	private function nest(array $plans,int $level,array $rows) : \Generator {
+		if(array_key_exists($level,$plans) === false){
 			yield $rows;
 			return;
 		}
+		$plan = $plans[$level];
 		$matched = false;
-		foreach($inner[$level] as $values){
-			$rows[$aliases[$level]] = $values;
-			if(is_null($conditions[$level]) or Expression::truth($this->evaluate($conditions[$level],$rows)) === true){
+		if(is_null($plan['probe'])){
+			$candidates = $plan['rows'];
+		} else {
+			$value = $this->evaluate($plan['probe'][1],$rows);
+			$candidates = is_null($value) ? array() : ($plan['hash'][Expression::key($value)] ?? array());
+		}
+		foreach($candidates as $values){
+			$rows[$plan['alias']] = $values;
+			$this->tick();
+			if(is_null($plan['condition']) or Expression::truth($this->evaluate($plan['condition'],$rows)) === true){
 				$matched = true;
-				yield from $this->nest($from,$aliases,$inner,$conditions,$level + 1,$rows);
+				yield from $this->nest($plans,$level + 1,$rows);
 			}
 		}
-		if($matched === false and $from[$level]['join'] === 'left'){
-			$rows[$aliases[$level]] = array();
-			yield from $this->nest($from,$aliases,$inner,$conditions,$level + 1,$rows);
+		if($matched === false and $plan['left']){
+			$rows[$plan['alias']] = array();
+			yield from $this->nest($plans,$level + 1,$rows);
 		}
 	}
 	private function bound(? array $expression) : ? int {

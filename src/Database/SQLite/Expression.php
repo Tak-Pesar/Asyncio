@@ -11,6 +11,7 @@ use Tak\Asyncio\Database\Errors\UnsupportedError;
 abstract class Expression {
 	public const array NUMERIC = array('INTEGER','REAL','NUMERIC');
 	public const array AGGREGATES = array('count','sum','total','avg','min','max','group_concat','string_agg');
+	public const array MISSING = array('julianday','timediff','printf','format','glob','like','likelihood','likely','unlikely','soundex','sqlite_version','sqlite_source_id','sqlite_compileoption_get','sqlite_compileoption_used','sqlite_offset','load_extension','json','json_array','json_array_length','json_extract','json_insert','json_object','json_patch','json_remove','json_replace','json_set','json_type','json_valid','json_quote','json_group_array','json_group_object','unhex','concat','concat_ws','acos','asin','atan','atan2','ceil','ceiling','cos','degrees','exp','floor','ln','log','log10','log2','mod','pi','pow','power','radians','sin','sqrt','tan','trunc','subtype','median','percentile');
 
 	private static array $patterns = array();
 
@@ -416,6 +417,9 @@ abstract class Expression {
 					default => throw new UnsupportedError('The strftime format %'.$match[1].' is not supported by the native SQLite driver')
 				},strval(self::string($first)));
 			default:
+				if(in_array($name,self::MISSING,true)){
+					throw new UnsupportedError('The function '.$name.'() is not implemented by the native SQLite driver');
+				}
 				throw new QueryError('no such function: '.$name,1);
 		}
 	}

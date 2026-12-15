@@ -426,4 +426,465 @@ test('sqlite : keeps files interchangeable with native SQLite under random workl
 	}
 });
 
+test('sqlite : extends databases created by native SQLite and refuses what it can not keep consistent',function() : void {
+	$path = scratch('foreign');
+	$native = native($path);
+	$native->exec('CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL UNIQUE, name TEXT, balance REAL DEFAULT 0, created DEFAULT CURRENT_TIMESTAMP)');
+	$native->exec('CREATE INDEX users_name ON users (name, balance)');
+	$native->exec('CREATE TABLE logs (user INT REFERENCES users (id), line TEXT)');
+	$native->exec('BEGIN');
+	for($i = 1;$i <= 5000;$i++){
+		reference($native,'INSERT INTO users (email,name,balance) VALUES (?,?,?)',array('user'.$i.'@example.com','name'.($i % 97),$i / 4));
+		$i <= 100 and reference($native,'INSERT INTO logs VALUES (?,?),(?,?)',array($i,'first',$i,'second'));
+	}
+	$native->exec('COMMIT');
+	$native->close();
+	$ours = new SQLite('sqlite:'.$path);
+	same(5000,$ours->query('SELECT count(*) FROM users')->value());
+	same(array('id'=>4321,'name'=>'name53','balance'=>1080.25),$ours->query('SELECT id,name,balance FROM users WHERE email = ?',array('user4321@example.com'))->first());
+	same(52,$ours->query('SELECT count(*) FROM users WHERE name = ?',array('name5'))->value());
+	same(array(5,102,199),$ours->query('SELECT id FROM users WHERE name = ? AND balance < ? ORDER BY id',array('name5',50))->column());
+	same(200,$ours->query('SELECT count(*) FROM users u JOIN logs l ON l.user = u.id')->value());
+	$inserted = $ours->query('INSERT INTO users (email,name) VALUES (?,?)',array('new@example.com','fresh'));
+	same(array(1,5001),array($inserted->affectedRows,$inserted->insertId));
+	truthy(preg_match('~^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$~',$ours->query('SELECT created FROM users WHERE id = 5001')->value()) === 1);
+	$error = throws(QueryError::class,fn() : object => $ours->query('INSERT INTO users (email) VALUES (?)',array('user7@example.com')),'UNIQUE constraint failed: users.email');
+	same(array(19,'INSERT INTO users (email) VALUES (?)'),array($error->getCode(),$error->getQuery()));
+	throws(QueryError::class,fn() : object => $ours->query('INSERT INTO users (name) VALUES (?)',array('nobody')),'NOT NULL constraint failed: users.email');
+	same(52,$ours->query('UPDATE users SET balance = balance + 1 WHERE name = ?',array('name5'))->affectedRows);
+	same(1000,$ours->query('DELETE FROM users WHERE id % 5 = 0')->affectedRows);
+	$ours->query('ALTER TABLE users ADD COLUMN flags INT DEFAULT 3');
+	same(3,$ours->query('SELECT flags FROM users WHERE id = 1')->value());
+	$total = $ours->query('SELECT sum(balance) FROM users')->value();
+	$ours->close();
+	$native = native($path);
+	same('ok',$native->querySingle('PRAGMA integrity_check'));
+	same(array('n'=>4001,'s'=>$total,'f'=>3),$native->querySingle('SELECT count(*) n, sum(balance) s, max(flags) f FROM users',true));
+	same(5001,$native->querySingle('SELECT seq FROM sqlite_sequence WHERE name = \'users\''));
+	$native->exec('INSERT INTO users (email) VALUES (\'native@example.com\')');
+	same(5002,$native->lastInsertRowID());
+	same(1,$native->querySingle('SELECT count(*) FROM users WHERE name = \'name5\' AND balance = 26.5'));
+	$native->close();
+	$path = scratch('wal');
+	$native = native($path);
+	$native->exec('PRAGMA journal_mode = WAL');
+	$native->exec('CREATE TABLE w (a)');
+	$native->exec('INSERT INTO w VALUES (1)');
+	$native->close();
+	$wal = new SQLite('sqlite:'.$path);
+	same(1,$wal->query('SELECT a FROM w')->value());
+	throws(UnsupportedError::class,fn() : object => $wal->query('INSERT INTO w VALUES (2)'),'write-ahead');
+	same(1,$wal->query('SELECT count(*) FROM w')->value());
+	$wal->close();
+	$path = scratch('features');
+	$native = native($path);
+	foreach(array(
+		'CREATE TABLE plain (a, b)',
+		'CREATE TABLE keyed (k TEXT PRIMARY KEY, v) WITHOUT ROWID',
+		'CREATE VIEW seen AS SELECT a FROM plain',
+		'CREATE TABLE audited (a)',
+		'CREATE TRIGGER audit AFTER INSERT ON audited BEGIN INSERT INTO plain VALUES (new.a, 1); END',
+		'CREATE TABLE ordered (a, b)',
+		'CREATE INDEX ordered_desc ON ordered (a DESC)',
+		'CREATE TABLE cased (a TEXT COLLATE NOCASE)',
+		'CREATE TABLE computed (a)',
+		'CREATE INDEX computed_lower ON computed (lower(a))',
+		'CREATE TABLE partial (a)',
+		'CREATE INDEX partial_some ON partial (a) WHERE a > 1',
+		'CREATE TABLE generated (a INT, b INT GENERATED ALWAYS AS (a * 2) STORED)',
+		'INSERT INTO plain VALUES (1, 2)',
+		'INSERT INTO audited VALUES (5)',
+		'INSERT INTO ordered VALUES (1, 2), (3, 4)',
+		'INSERT INTO keyed VALUES (\'k\', \'v\')'
+	) as $sql){
+		$native->exec($sql);
+	}
+	$native->close();
+	$odd = new SQLite('sqlite:'.$path);
+	same(2,$odd->query('SELECT count(*) FROM plain')->value());
+	same(1,$odd->query('INSERT INTO plain VALUES (?,?)',array(3,4))->affectedRows);
+	same(array(5),$odd->query('SELECT a FROM audited')->column());
+	same(array(1,3),$odd->query('SELECT a FROM ordered ORDER BY a')->column());
+	foreach(array('SELECT * FROM keyed','SELECT * FROM seen','SELECT * FROM cased','SELECT * FROM generated','INSERT INTO audited VALUES (6)','INSERT INTO ordered VALUES (5, 6)','DELETE FROM ordered','INSERT INTO computed VALUES (\'x\')','UPDATE partial SET a = 1','VACUUM','CREATE VIEW other AS SELECT 1','CREATE TABLE fresh (a) WITHOUT ROWID','CREATE TABLE fresh (a TEXT COLLATE NOCASE)','CREATE INDEX fresh ON plain (a DESC)','SELECT a FROM plain UNION SELECT b FROM plain','SELECT (SELECT 1)','SELECT a FROM plain WHERE a IN (SELECT b FROM plain)','SELECT a COLLATE NOCASE FROM plain','PRAGMA foreign_keys = ON','ATTACH \'x.db\' AS x','INSERT INTO plain VALUES (1, 2) RETURNING a','SELECT row_number() OVER () FROM plain','SELECT julianday(\'now\')') as $sql){
+		throws(UnsupportedError::class,fn() : object => $odd->query($sql));
+	}
+	same(array(array('journal_mode'=>'delete')),$odd->query('PRAGMA journal_mode = WAL')->all());
+	same(0,$odd->query('PRAGMA foreign_keys')->value());
+	$odd->close();
+	$native = native($path);
+	same('ok',$native->querySingle('PRAGMA integrity_check'));
+	same(array(3,1,2),array($native->querySingle('SELECT count(*) FROM plain'),$native->querySingle('SELECT count(*) FROM audited'),$native->querySingle('SELECT count(*) FROM ordered')));
+	$native->close();
+	$path = scratch('utf16');
+	$native = native($path);
+	$native->exec('PRAGMA encoding = "UTF-16"');
+	$native->exec('CREATE TABLE wide (a TEXT)');
+	$native->close();
+	$wide = new SQLite('sqlite:'.$path);
+	throws(UnsupportedError::class,fn() : object => $wide->query('SELECT * FROM wide'),'UTF-8');
+	$path = scratch('vacuum');
+	$native = native($path);
+	$native->exec('PRAGMA auto_vacuum = FULL');
+	$native->exec('CREATE TABLE packed (a)');
+	$native->exec('INSERT INTO packed VALUES (1)');
+	$native->close();
+	$packed = new SQLite('sqlite:'.$path);
+	same(1,$packed->query('SELECT a FROM packed')->value());
+	throws(UnsupportedError::class,fn() : object => $packed->query('INSERT INTO packed VALUES (2)'),'auto-vacuum');
+	$packed->close();
+	$path = scratch('garbage');
+	file_put_contents($path,str_repeat('this is not a database',100));
+	$garbage = new SQLite('sqlite:'.$path);
+	same(26,throws(QueryError::class,fn() : object => $garbage->query('SELECT 1'),'file is not a database')->getCode());
+	$readonly = new SQLite('sqlite:'.scratch('foreign',false).'?readonly=1');
+	same(4002,$readonly->query('SELECT count(*) FROM users')->value());
+	same(8,throws(QueryError::class,fn() : object => $readonly->query('DELETE FROM users'),'readonly')->getCode());
+});
+
+test('sqlite : commits , rolls back and nests transactions atomically',function() : void {
+	$path = scratch('transactions');
+	$db = new SQLite('sqlite:'.$path);
+	$db->query('CREATE TABLE t (id INTEGER PRIMARY KEY, v TEXT UNIQUE, n INT CHECK (n >= 0) DEFAULT 0)');
+	$transaction = $db->begin();
+	$transaction->execute('INSERT INTO t (v) VALUES (?)',array('committed'));
+	truthy($db->inTransaction() and $db->isIdle() === false);
+	$transaction->commit();
+	truthy($db->inTransaction() === false and $db->isIdle());
+	$transaction = $db->begin('SERIALIZABLE');
+	$transaction->execute('INSERT INTO t (v) VALUES (?)',array('discarded'));
+	same(2,$transaction->query('SELECT count(*) FROM t')->value());
+	$transaction->rollback();
+	same(array('committed'),$db->query('SELECT v FROM t')->column());
+	$transaction = $db->begin();
+	$transaction->execute('INSERT INTO t (v) VALUES (?)',array('outer'));
+	$inner = $transaction->begin();
+	$inner->execute('INSERT INTO t (v) VALUES (?)',array('inner'));
+	$deepest = $inner->begin();
+	$deepest->execute('DELETE FROM t');
+	same(0,$deepest->query('SELECT count(*) FROM t')->value());
+	$deepest->rollback();
+	same(3,$inner->query('SELECT count(*) FROM t')->value());
+	$inner->rollback();
+	$kept = $transaction->begin();
+	$kept->execute('INSERT INTO t (v) VALUES (?)',array('kept'));
+	$kept->commit();
+	$transaction->commit();
+	same(array('committed','kept','outer'),$db->query('SELECT v FROM t ORDER BY v')->column());
+	throws(\RuntimeException::class,fn() : mixed => $db->transaction(function(Transaction $transaction) : void {
+		$transaction->execute('DELETE FROM t');
+		throw new \RuntimeException('abort');
+	}));
+	same(3,$db->query('SELECT count(*) FROM t')->value());
+	same('done',$db->transaction(function(Transaction $transaction) : string {
+		$transaction->execute('UPDATE t SET n = n + 5');
+		return 'done';
+	}));
+	same(15,$db->query('SELECT sum(n) FROM t')->value());
+	same(19,throws(QueryError::class,fn() : object => $db->query('INSERT INTO t (v) VALUES (?),(?),(?)',array('x','y','x')),'UNIQUE constraint failed: t.v')->getCode());
+	same(3,$db->query('SELECT count(*) FROM t')->value());
+	throws(QueryError::class,fn() : object => $db->query('UPDATE t SET n = n - 6'),'CHECK constraint failed');
+	same(15,$db->query('SELECT sum(n) FROM t')->value());
+	throws(QueryError::class,fn() : object => $db->query('UPDATE t SET v = ?',array('same')),'UNIQUE constraint failed');
+	same(3,$db->query('SELECT count(DISTINCT v) FROM t')->value());
+	$transaction = $db->begin();
+	$transaction->execute('INSERT INTO t (v) VALUES (?)',array('before'));
+	throws(QueryError::class,fn() : object => $transaction->execute('INSERT INTO t (v) VALUES (?),(?)',array('after','before')));
+	$transaction->execute('CREATE TABLE u (a)');
+	$transaction->execute('INSERT INTO u VALUES (1)');
+	same(array(1),$transaction->query('SELECT a FROM u')->column());
+	$transaction->commit();
+	same(array('before'),$db->query('SELECT v FROM t WHERE id > 3')->column());
+	$transaction = $db->begin();
+	$transaction->execute('DROP TABLE u');
+	$transaction->execute('CREATE TABLE w (a)');
+	$transaction->execute('ALTER TABLE t ADD COLUMN extra TEXT');
+	$transaction->execute('CREATE INDEX t_n ON t (n)');
+	$transaction->rollback();
+	same(array('t','u'),$db->query('SELECT name FROM sqlite_master WHERE type = ? ORDER BY name',array('table'))->column());
+	same(array('id','v','n'),array_column($db->query('PRAGMA table_info(t)')->all(),'name'));
+	throws(QueryError::class,fn() : object => $db->query('SELECT * FROM w'),'no such table: w');
+	throws(QueryError::class,fn() : object => $db->query('COMMIT'),'no transaction is active');
+	$db->query('BEGIN IMMEDIATE');
+	throws(QueryError::class,fn() : object => $db->query('BEGIN'),'within a transaction');
+	$db->query('SAVEPOINT one');
+	$db->query('INSERT INTO t (v) VALUES (\'s1\')');
+	$db->query('SAVEPOINT two');
+	$db->query('INSERT INTO t (v) VALUES (\'s2\')');
+	$db->query('ROLLBACK TO one');
+	throws(QueryError::class,fn() : object => $db->query('RELEASE two'),'no such savepoint');
+	$db->query('INSERT INTO t (v) VALUES (\'s3\')');
+	$db->query('RELEASE one');
+	$db->query('END');
+	same(array('before','s3'),$db->query('SELECT v FROM t WHERE id > 3 ORDER BY v')->column());
+	$db->query('SAVEPOINT alone');
+	$db->query('DELETE FROM t');
+	truthy($db->inTransaction());
+	$db->query('ROLLBACK TO alone');
+	$db->query('RELEASE alone');
+	truthy($db->inTransaction() === false);
+	same(5,$db->query('SELECT count(*) FROM t')->value());
+	$abandoned = $db->begin();
+	$abandoned->execute('DELETE FROM t');
+	$db->close();
+	$db = new SQLite('sqlite:'.$path);
+	same(5,$db->query('SELECT count(*) FROM t')->value());
+	$db->close();
+	$native = native($path);
+	same('ok',$native->querySingle('PRAGMA integrity_check'));
+	$native->close();
+});
+
+test('sqlite : rolls back hot journals left by crashed writers',function() : void {
+	$path = scratch('journal');
+	$db = new SQLite('sqlite:'.$path.'?page_size=1024');
+	$db->query('CREATE TABLE j (id INTEGER PRIMARY KEY, v TEXT)');
+	$db->transaction(function(Transaction $transaction) : void {
+		for($i = 0;$i < 500;$i++){
+			$transaction->execute('INSERT INTO j (v) VALUES (?)',array(str_repeat(chr(97 + $i % 26),$i % 90)));
+		}
+	});
+	$summary = $db->query('SELECT count(*) n, sum(length(v)) s FROM j')->first();
+	$db->close();
+	$before = file_get_contents($path);
+	$db = new SQLite('sqlite:'.$path);
+	$db->query('UPDATE j SET v = v || ?',array(str_repeat(chr(33),50)));
+	$db->query('DELETE FROM j WHERE id > 400');
+	$db->query('INSERT INTO j (v) VALUES (?)',array(str_repeat('grow',5000)));
+	$db->close();
+	$after = file_get_contents($path);
+	truthy(strlen($after) > strlen($before) and is_file($path.'-journal') === false);
+	$nonce = 0x1234abcd;
+	$records = strval(null);
+	$count = 0;
+	foreach(str_split($before,1024) as $index => $page){
+		if(substr($after,$index * 1024,1024) !== $page){
+			$sum = $nonce;
+			for($i = 1024 - 200;$i > 0;$i -= 200){
+				$sum += ord($page[$i]);
+			}
+			$records .= pack('N',$index + 1).$page.pack('N',$sum & 0xffffffff);
+			$count++;
+		}
+	}
+	$journal = str_pad(hex2bin('d9d505f920a163d7').pack('N5',$count,$nonce,strlen($before) >> 10,512,1024),512,chr(0)).$records;
+	$copy = scratch('journal-copy');
+	copy($path,$copy);
+	file_put_contents($path.'-journal',$journal);
+	file_put_contents($copy.'-journal',$journal);
+	$native = native($path);
+	same($summary,$native->querySingle('SELECT count(*) n, sum(length(v)) s FROM j',true));
+	same('ok',$native->querySingle('PRAGMA integrity_check'));
+	$native->close();
+	truthy(file_get_contents($path) === $before);
+	$db = new SQLite('sqlite:'.$copy);
+	same($summary,$db->query('SELECT count(*) n, sum(length(v)) s FROM j')->first());
+	same(array('ok'),$db->query('PRAGMA integrity_check')->column());
+	$db->close();
+	truthy(file_get_contents($copy) === $before and is_file($copy.'-journal') === false);
+	$spawn = static function(string $code) : array {
+		$process = proc_open(array(PHP_BINARY,'-d','display_errors=stderr','-r',$code),array(array('pipe','r'),array('pipe','w'),array('file',DIRECTORY_SEPARATOR === chr(92) ? 'NUL' : '/dev/null','w')),$pipes);
+		is_resource($process) || skip('Child processes can not be started here');
+		stream_set_blocking($pipes[1],false);
+		return array($process,$pipes);
+	};
+	$kill = static function(array $child) : void {
+		proc_terminate($child[0],9);
+		array_map(fclose(...),$child[1]);
+		proc_close($child[0]);
+	};
+	$child = $spawn('$db = new SQLite3('.var_export($path,true).'); $db->exec("PRAGMA cache_size = 5"); $db->exec("BEGIN"); $db->exec("DELETE FROM j WHERE id < 300"); for($i = 0;$i < 4000;$i++){ $db->exec("INSERT INTO j (v) VALUES (\'".str_repeat("crash",40)."\')"); } echo "ready"; sleep(60);');
+	for($i = 0;$i < 500 and fread($child[1][1],5) !== 'ready';$i++){
+		delay(0.02);
+	}
+	$kill($child);
+	truthy(is_file($path.'-journal') and filesize($path) > strlen($before));
+	$db = new SQLite('sqlite:'.$path);
+	same($summary,$db->query('SELECT count(*) n, sum(length(v)) s FROM j')->first());
+	same(array('ok'),$db->query('PRAGMA integrity_check')->column());
+	$db->close();
+	truthy(file_get_contents($path) === $before and is_file($path.'-journal') === false);
+	$autoload = dirname((new \ReflectionClass(\Composer\Autoload\ClassLoader::class))->getFileName(),2).DIRECTORY_SEPARATOR.'autoload.php';
+	$path = scratch('crash');
+	$db = new SQLite('sqlite:'.$path.'?page_size=512');
+	$db->query('CREATE TABLE c (id INTEGER PRIMARY KEY, batch INT, v TEXT)');
+	$db->query('CREATE INDEX c_batch ON c (batch, v)');
+	$db->query('CREATE TABLE progress (batches INT)');
+	$db->query('INSERT INTO progress VALUES (0)');
+	$db->close();
+	$code = 'require '.var_export($autoload,true).'; Tak\Asyncio\async(function() : void { $db = new Tak\Asyncio\Database\SQLite('.var_export('sqlite:'.$path,true).'); for($batch = $db->query("SELECT batches FROM progress")->value();;$batch++){ $db->transaction(function($transaction) use($batch) : void { for($i = 0;$i < 150;$i++){ $transaction->execute("INSERT INTO c (batch,v) VALUES (?,?)",array($batch,str_repeat(chr(97 + $i % 26),$i * 7 % 400))); } $transaction->execute("DELETE FROM c WHERE batch < ? AND id % 3 = 0",array($batch - 2)); $transaction->execute("UPDATE progress SET batches = batches + 1"); }); } }); Tak\Asyncio\Loop::run();';
+	$hot = 0;
+	for($round = 0;$round < 10;$round++){
+		$child = $spawn($code);
+		delay(0.12 + mt_rand(0,200) / 1000);
+		$kill($child);
+		$hot += intval(is_file($path.'-journal') and filesize($path.'-journal') > 512);
+		if($round % 2 === 0){
+			$native = native($path);
+			same('ok',$native->querySingle('PRAGMA integrity_check'));
+			$state = $native->querySingle('SELECT (SELECT batches FROM progress) b, (SELECT count(DISTINCT batch) FROM c) d, (SELECT count(*) FROM c WHERE batch >= (SELECT batches FROM progress)) late',true);
+			$native->close();
+		} else {
+			$db = new SQLite('sqlite:'.$path);
+			same(array('ok'),$db->query('PRAGMA integrity_check')->column());
+			$state = array('b'=>$db->query('SELECT batches FROM progress')->value(),'d'=>$db->query('SELECT count(DISTINCT batch) FROM c')->value(),'late'=>$db->query('SELECT count(*) FROM c WHERE batch >= ?',array($db->query('SELECT batches FROM progress')->value()))->value());
+			$db->close();
+		}
+		same(array($state['b'],0),array($state['d'],$state['late']));
+		truthy(is_file($path.'-journal') === false);
+	}
+	truthy($state['b'] > 0);
+});
+
+test('sqlite : waits for file locks and long scans without blocking the loop',function() : void {
+	$path = scratch('locks');
+	$writer = new SQLite('sqlite:'.$path.'?synchronous=off');
+	$reader = new SQLite('sqlite:'.$path.'?busy_timeout=150');
+	$patient = new SQLite('sqlite:'.$path.'?busy_timeout=5000');
+	$writer->query('CREATE TABLE l (id INTEGER PRIMARY KEY, v TEXT)');
+	$transaction = $writer->begin('SERIALIZABLE');
+	$transaction->execute('INSERT INTO l (v) VALUES (?)',array('held'));
+	$ticks = 0;
+	$ticker = async(function() use(&$ticks) : void {
+		for($i = 0;$i < 40;$i++){
+			delay(0.01);
+			$ticks++;
+		}
+	});
+	$started = microtime(true);
+	same(5,throws(QueryError::class,fn() : object => $reader->query('SELECT count(*) FROM l'),'database is locked')->getCode());
+	$waited = microtime(true) - $started;
+	truthy($waited >= 0.14 and $waited < 1 and $ticks >= 8);
+	$pending = async(fn() : int => $patient->query('INSERT INTO l (v) VALUES (?)',array('waited'))->insertId);
+	delay(0.1);
+	truthy($pending->isComplete() === false);
+	$transaction->commit();
+	same(2,$pending->await());
+	same(2,$reader->query('SELECT count(*) FROM l')->value());
+	$ticker->await();
+	$first = $reader->begin();
+	same(2,$first->query('SELECT count(*) FROM l')->value());
+	same(2,$patient->query('SELECT count(*) FROM l')->value());
+	$impatient = new SQLite('sqlite:'.$path.'?busy_timeout=60');
+	throws(QueryError::class,fn() : object => $impatient->query('DELETE FROM l'),'database is locked');
+	$first->commit();
+	same(2,$impatient->query('DELETE FROM l')->affectedRows);
+	$writer->transaction(function(Transaction $transaction) : void {
+		$statement = $transaction->prepare('INSERT INTO l (v) VALUES (?)');
+		for($i = 0;$i < 20000;$i++){
+			$statement->execute(array('value '.$i));
+		}
+	});
+	$ticks = 0;
+	$running = true;
+	$ticker = async(function() use(&$ticks,&$running) : void {
+		while($running){
+			delay(0.001);
+			$ticks++;
+		}
+	});
+	same(200,$writer->query('SELECT count(*) FROM l WHERE v LIKE ?',array('%99'))->value());
+	truthy($ticks >= 3);
+	$started = microtime(true);
+	throws(CancelledError::class,fn() : object => $writer->query('SELECT count(*) FROM l a, l b WHERE a.v < b.v',array(),new TimeoutCancellation(0.1)));
+	truthy(microtime(true) - $started < 2);
+	same(20000,$writer->query('SELECT count(*) FROM l')->value());
+	truthy($writer->ping());
+	$running = false;
+	$ticker->await();
+	foreach(array($writer,$reader,$patient,$impatient) as $connection){
+		$connection->close();
+	}
+});
+
+test('sqlite : stores large tables and values with bounded memory',function() : void {
+	$path = scratch('large');
+	$db = new SQLite('sqlite:'.$path.'?synchronous=off');
+	$db->query('CREATE TABLE big (id INTEGER PRIMARY KEY, k TEXT UNIQUE, v TEXT)');
+	$db->transaction(function(Transaction $transaction) : void {
+		$statement = $transaction->prepare('INSERT INTO big (k,v) VALUES (:k,:v)');
+		for($i = 0;$i < 30000;$i++){
+			$statement->execute(array('k'=>'key'.($i * 7919 % 30000),'v'=>str_repeat('v',$i % 50)));
+		}
+	});
+	same(array('n'=>30000,'s'=>735000),$db->query('SELECT count(*) n, sum(length(v)) s FROM big')->first());
+	same(array('id'=>1001,'v'=>str_repeat('v',0)),$db->query('SELECT id,v FROM big WHERE k = ?',array('key'.(1000 * 7919 % 30000)))->first());
+	$count = 0;
+	$used = memory(function() use($db,&$count) : void {
+		foreach($db->stream('SELECT id,k,v FROM big') as $row){
+			$count++;
+		}
+	});
+	truthy($count === 30000 and $used < 12 << 20,'Streaming used '.$used.' bytes');
+	$cursor = $db->stream('SELECT id FROM big ORDER BY id');
+	same(array('id'=>1),$cursor->fetch());
+	$cursor->close();
+	$text = str_repeat('0123456789abcdef',320000);
+	$blob = random_bytes(3 << 20);
+	$db->query('INSERT INTO big (k,v) VALUES (?,?),(?,?)',array('text',$text,'blob',new Blob($blob)));
+	truthy($db->query('SELECT v FROM big WHERE k = ?',array('text'))->value() === $text);
+	truthy($db->query('SELECT v FROM big WHERE k = ?',array('blob'))->value() === $blob);
+	same(array('text','blob',5120000,3145728),array_values($db->query('SELECT typeof(a.v), typeof(b.v), length(a.v), length(b.v) FROM big a, big b WHERE a.k = ? AND b.k = ?',array('text','blob'))->first()));
+	$pages = $db->query('PRAGMA page_count')->value();
+	$db->query('UPDATE big SET v = ? WHERE k = ?',array('small','text'));
+	$db->query('DELETE FROM big WHERE k = ?',array('blob'));
+	truthy($db->query('PRAGMA freelist_count')->value() > 1900);
+	$db->query('INSERT INTO big (k,v) VALUES (?,?)',array('again',$text));
+	same($pages,$db->query('PRAGMA page_count')->value());
+	same(array('ok'),$db->query('PRAGMA integrity_check')->column());
+	$db->close();
+	$native = native($path);
+	same('ok',$native->querySingle('PRAGMA integrity_check'));
+	same(array('n'=>30002,'h'=>md5($text)),array('n'=>$native->querySingle('SELECT count(*) FROM big'),'h'=>md5($native->querySingle('SELECT v FROM big WHERE k = \'again\''))));
+	$native->close();
+});
+
+test('sqlite : serves prepared statements , named parameters , pools and in-memory databases',function() : void {
+	$memory = new SQLite('sqlite::memory:');
+	$memory->query('CREATE TABLE m (id INTEGER PRIMARY KEY, a, b TEXT, c REAL, d BLOB)');
+	truthy($memory->isMemory());
+	$statement = $memory->prepare('INSERT INTO m (a,b,c,d) VALUES (:a,:b,:c,:d)');
+	same(1,$statement->execute(array('a'=>true,'b'=>'text','c'=>3,'d'=>new Blob(chr(0).chr(255))))->insertId);
+	same(2,$statement->execute(array(':a'=>null,':b'=>12.5,':c'=>'7.25',':d'=>'plain'))->insertId);
+	same(3,$statement->execute(array('a'=>new \DateTimeImmutable('2024-02-29 12:00:00'),'b'=>PHP_INT_MAX,'c'=>null,'d'=>1.0))->insertId);
+	$statement->close();
+	same(array(
+		array('id'=>1,'a'=>1,'b'=>'text','c'=>3.0,'d'=>chr(0).chr(255),'t'=>'integer text real blob'),
+		array('id'=>2,'a'=>null,'b'=>'12.5','c'=>7.25,'d'=>'plain','t'=>'null text real text'),
+		array('id'=>3,'a'=>'2024-02-29 12:00:00','b'=>'9223372036854775807','c'=>null,'d'=>1.0,'t'=>'text text null real')
+	),$memory->query('SELECT *, typeof(a) || \' \' || typeof(b) || \' \' || typeof(c) || \' \' || typeof(d) AS t FROM m ORDER BY id')->all());
+	same(array(2),$memory->execute('SELECT id FROM m WHERE b = ? AND c > ?',array(12.5,7))->column());
+	same(array(1,3),$memory->query('SELECT id FROM m WHERE id IN (:first,:second) OR b = :first ORDER BY id',array('first'=>1,'second'=>3))->column());
+	$chained = $memory->query('SELECT 1 AS a; INSERT INTO m (a) VALUES (\'chained\'); SELECT count(*) AS n FROM m');
+	same(array(1,1,4),array($chained->value(),$chained->nextResult()->affectedRows,$chained->nextResult()->nextResult()->value('n')));
+	throws(\InvalidArgumentException::class,fn() : object => $memory->query('SELECT ?',array(array(1))));
+	throws(\InvalidArgumentException::class,fn() : object => $memory->query('SELECT :a',array('b'=>1)));
+	throws(QueryError::class,fn() : object => $memory->prepare('SELEC broken'),'syntax error');
+	$cursor = $memory->prepare('SELECT id FROM m WHERE id > ? ORDER BY id')->stream(array(1));
+	same(array(array('id'=>2),array('id'=>3),array('id'=>4)),$cursor->all());
+	truthy($memory->ping() and $memory->isAlive());
+	$memory->close();
+	truthy($memory->isClosed());
+	$memory->connect();
+	throws(QueryError::class,fn() : object => $memory->query('SELECT * FROM m'),'no such table');
+	$path = scratch('pool');
+	$pool = new Pool('sqlite:'.$path.'?busy_timeout=20000&synchronous=off',4);
+	$pool->query('CREATE TABLE c (id INTEGER PRIMARY KEY, worker INT, n INT)');
+	await(array_map(fn(int $worker) : object => async(function() use($pool,$worker) : void {
+		for($i = 0;$i < 20;$i++){
+			$pool->query('INSERT INTO c (worker,n) VALUES (?,?)',array($worker,$i));
+			$i % 5 === 0 and $pool->transaction(fn(Transaction $transaction) : object => $transaction->execute('UPDATE c SET n = n + 100 WHERE worker = ? AND n = ?',array($worker,$i)));
+		}
+	}),range(1,8)));
+	same(array('n'=>160,'w'=>8,'s'=>8 * (190 + 400)),$pool->query('SELECT count(*) n, count(DISTINCT worker) w, sum(n) s FROM c')->first());
+	truthy($pool->getSize() >= 2 and $pool->getSize() <= 4);
+	$pool->close();
+	$connection = \Tak\Asyncio\Database\connect('sqlite:'.$path);
+	truthy($connection instanceof SQLite and $connection->getPath() === $path);
+	same(160,$connection->query('SELECT count(*) FROM c')->value());
+	$connection->close();
+	$native = native($path);
+	same('ok',$native->querySingle('PRAGMA integrity_check'));
+	$native->close();
+});
+
 ?>

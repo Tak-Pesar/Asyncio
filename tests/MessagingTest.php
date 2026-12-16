@@ -69,23 +69,6 @@ function client(string $class,string $dsn,mixed ...$options) : Client {
 	return $client;
 }
 
-function endpoint(string $name) : string {
-	$defaults = array('nats'=>'nats://127.0.0.1:4222','mqtt'=>'mqtt://127.0.0.1:1883','amqp'=>'amqp://guest:guest@127.0.0.1:5672','kafka'=>'kafka://127.0.0.1:9092');
-	$dsn = getenv('ASYNCIO_'.strtoupper($name)) ?: $defaults[$name];
-	if(array_key_exists($dsn,Suite::$reachable) === false){
-		list($endpoints) = Session::parse($dsn,0,array($name),array($name.'s','tls','ssl'));
-		try {
-			$socket = connect($endpoints[0]['host'],$endpoints[0]['port'],2);
-			Suite::$reachable[$dsn] = $socket !== false;
-			$socket === false || $socket->close();
-		} catch(\Throwable){
-			Suite::$reachable[$dsn] = false;
-		}
-	}
-	Suite::$reachable[$dsn] || skip('The '.$name.' server is not reachable');
-	return $dsn;
-}
-
 function bodies(array $messages) : array {
 	return array_map(static fn(Message $message) : string => $message->body,$messages);
 }
@@ -1457,7 +1440,7 @@ test('messaging : the four clients share one interface and parse server addresse
 });
 
 test('nats : talks to a real server',function() : void {
-	$client = client(Nats::class,endpoint('nats'));
+	$client = client(Nats::class,Suite::dsn('nats'));
 	$prefix = 'asyncio.'.bin2hex(random_bytes(4));
 	truthy(isset($client->connect()->getInfo()['server_id']));
 	$inbox = $client->subscribe($prefix.'.events.>');
@@ -1511,7 +1494,7 @@ test('nats : talks to a real server',function() : void {
 });
 
 test('mqtt : talks to a real broker',function() : void {
-	$dsn = endpoint('mqtt');
+	$dsn = Suite::dsn('mqtt');
 	foreach(array(5,4) as $version){
 		$prefix = 'asyncio/'.bin2hex(random_bytes(4));
 		$client = client(Mqtt::class,$dsn,version : $version);
@@ -1547,7 +1530,7 @@ test('mqtt : talks to a real broker',function() : void {
 });
 
 test('amqp : talks to a real broker',function() : void {
-	$client = client(Amqp::class,endpoint('amqp'),confirms : true);
+	$client = client(Amqp::class,Suite::dsn('amqp'),confirms : true);
 	$name = 'asyncio-'.bin2hex(random_bytes(4));
 	$channel = $client->channel();
 	$channel->exchangeDeclare('amq.topic','topic',durable : true,passive : true);
@@ -1589,7 +1572,7 @@ test('amqp : talks to a real broker',function() : void {
 });
 
 test('kafka : talks to a real cluster',function() : void {
-	$client = client(Kafka::class,endpoint('kafka'),retries : 8,retryDelay : 0.1);
+	$client = client(Kafka::class,Suite::dsn('kafka'),retries : 8,retryDelay : 0.1);
 	$topic = 'asyncio-'.bin2hex(random_bytes(4));
 	$group = 'asyncio-'.bin2hex(random_bytes(4));
 	$client->createTopic($topic,3);

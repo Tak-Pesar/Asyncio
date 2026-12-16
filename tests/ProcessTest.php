@@ -323,7 +323,7 @@ test('workers : recover from crashes , time out , cancel and retry tasks',functi
 	$pool = workers(max : 2);
 	same(4,$pool->run('Tak\Asyncio\Tests\Tasks\square',array(2)));
 	$error = throws(WorkerError::class,fn() : mixed => $pool->run('Tak\Asyncio\Tests\Tasks\crash'),'The worker stopped while running the task');
-	truthy(str_contains($error->getMessage(),'137') or str_contains($error->getMessage(),'exit code 3'));
+	truthy(str_contains($error->getMessage(),'137') or str_contains($error->getMessage(),'exit code 3'),$error->getMessage());
 	same(9,$pool->run('Tak\Asyncio\Tests\Tasks\square',array(3)),'A crashed worker is replaced');
 	same(1,$pool->getStats()['crashed']);
 	$started = microtime(true);

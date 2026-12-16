@@ -371,6 +371,12 @@ final class WorkerPool {
 		$starting = $worker->state === 'starting';
 		$worker->state = 'stopped';
 		unset($this->workers[$worker->id]);
+		if(is_null($failure) === false and is_null($job) === false and $worker->killed === false and $worker->process->isRunning()){
+			try {
+				$worker->process->wait(0.25);
+			} catch(\Throwable){
+			}
+		}
 		$worker->process->isRunning() === false || $worker->process->kill();
 		$this->relay($worker);
 		if(is_null($worker->relay) === false){

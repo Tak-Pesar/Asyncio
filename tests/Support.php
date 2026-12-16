@@ -25,32 +25,51 @@ final class Failed extends \Exception {
 }
 
 abstract class Suite {
+	public const array SERVICES = array(
+		'mysql'=>'mysql://asyncio:secret@127.0.0.1:3306/asyncio',
+		'mariadb'=>'mysql://asyncio:secret@127.0.0.1:3307/asyncio',
+		'postgresql'=>'postgresql://asyncio:secret@127.0.0.1:5432/asyncio',
+		'mongodb'=>'mongodb://127.0.0.1:27017/asyncio',
+		'redis'=>'redis://127.0.0.1:6379',
+		'redis_auth'=>'redis://:secret@127.0.0.1:6380/2',
+		'redis_tls'=>'rediss://:secret@127.0.0.1:6381?verify=0',
+		'nats'=>'nats://127.0.0.1:4222',
+		'mqtt'=>'mqtt://127.0.0.1:1883',
+		'amqp'=>'amqp://guest:guest@127.0.0.1:5672',
+		'kafka'=>'kafka://127.0.0.1:9092'
+	);
+
 	static public array $tests = array();
+	static public array $origins = array();
 	static public int $assertions = 0;
 	static public array $servers = array();
 	static public array $reachable = array();
+	static public float $stress = 1;
 
 	static public function dsn(string $name) : string {
-		$defaults = array(
-			'mysql'=>'mysql://asyncio:secret@127.0.0.1:3306/asyncio',
-			'mariadb'=>'mysql://asyncio:secret@127.0.0.1:3307/asyncio',
-			'postgresql'=>'postgresql://asyncio:secret@127.0.0.1:5432/asyncio',
-			'mongodb'=>'mongodb://127.0.0.1:27017/asyncio',
-			'redis'=>'redis://127.0.0.1:6379'
-		);
-		$dsn = getenv('ASYNCIO_'.strtoupper($name)) ?: $defaults[$name];
+		$dsn = self::service($name);
+		self::reachable($dsn) || skip('The '.$name.' server is not reachable');
+		return $dsn;
+	}
+	static public function service(string $name) : string {
+		return getenv('ASYNCIO_'.strtoupper($name)) ?: self::SERVICES[$name];
+	}
+	static public function reachable(string $dsn) : bool {
 		if(array_key_exists($dsn,self::$reachable) === false){
-			$config = Config::parse($dsn);
-			try {
-				$socket = connect($config->host,intval($config->port),2);
-				self::$reachable[$dsn] = $socket !== false;
-				$socket === false || $socket->close();
-			} catch(\Throwable){
-				self::$reachable[$dsn] = false;
+			self::$reachable[$dsn] = false;
+			if(preg_match('~^[a-z0-9+.-]+://(?:[^@/]*@)?(\[[^\]]+\]|[^:/?,]+)(?::(\d+))?~i',$dsn,$match) === 1){
+				try {
+					$socket = connect(trim($match[1],'[]'),intval($match[2] ?? 0),2);
+					self::$reachable[$dsn] = $socket !== false;
+					$socket === false || $socket->close();
+				} catch(\Throwable){
+				}
 			}
 		}
-		self::$reachable[$dsn] || skip('The '.$name.' server is not reachable');
-		return $dsn;
+		return self::$reachable[$dsn];
+	}
+	static public function scale(int $amount,int $minimum = 1) : int {
+		return max($minimum,intval(round($amount * self::$stress)));
 	}
 	static public function cleanup() : void {
 		foreach(array_reverse(self::$servers) as $server){
@@ -65,6 +84,7 @@ abstract class Suite {
 
 function test(string $name,callable $callback) : void {
 	Suite::$tests[$name] = $callback;
+	Suite::$origins[$name] = basename(strval(debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS,1)[0]['file'] ?? null),'Test.php');
 }
 
 function skip(string $reason) : never {

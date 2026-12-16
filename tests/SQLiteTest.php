@@ -708,7 +708,7 @@ test('sqlite : rolls back hot journals left by crashed writers',function() : voi
 	$db->close();
 	truthy(file_get_contents($copy) === $before and is_file($copy.'-journal') === false);
 	$spawn = static function(string $code) : array {
-		$process = proc_open(array(PHP_BINARY,'-d','display_errors=stderr','-r',$code),array(array('pipe','r'),array('pipe','w'),array('file',DIRECTORY_SEPARATOR === chr(92) ? 'NUL' : '/dev/null','w')),$pipes);
+		$process = proc_open(array(PHP_BINARY,'-d','display_errors=stderr',...((extension_loaded('swoole') and getenv('ASYNCIO_SWOOLE')) ? array('-d','extension='.getenv('ASYNCIO_SWOOLE')) : array()),'-r',$code),array(array('pipe','r'),array('pipe','w'),array('file',DIRECTORY_SEPARATOR === chr(92) ? 'NUL' : '/dev/null','w')),$pipes);
 		is_resource($process) || skip('Child processes can not be started here');
 		stream_set_blocking($pipes[1],false);
 		return array($process,$pipes);
@@ -729,7 +729,7 @@ test('sqlite : rolls back hot journals left by crashed writers',function() : voi
 	same(array('ok'),$db->query('PRAGMA integrity_check')->column());
 	$db->close();
 	truthy(file_get_contents($path) === $before and is_file($path.'-journal') === false);
-	$autoload = dirname((new \ReflectionClass(\Composer\Autoload\ClassLoader::class))->getFileName(),2).DIRECTORY_SEPARATOR.'autoload.php';
+	$autoload = \Tak\Asyncio\Process\WorkerPool::autoloader() ?? skip('No autoloader was found for the child process');
 	$path = scratch('crash');
 	$db = new SQLite('sqlite:'.$path.'?page_size=512');
 	$db->query('CREATE TABLE c (id INTEGER PRIMARY KEY, batch INT, v TEXT)');

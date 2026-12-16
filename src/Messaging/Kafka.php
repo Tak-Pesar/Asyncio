@@ -347,8 +347,12 @@ final class Kafka implements Client {
 		return empty($connected) ? $this->broker(array_rand($this->nodes)) : $connected[array_rand($connected)];
 	}
 	private function refresh(? array $topics) : void {
+		$asked = microtime(true);
 		$permit = $this->refreshing->acquire();
 		try {
+			if(is_null($topics) === false and $this->refreshed > $asked and empty(array_diff($topics,array_keys($this->topics)))){
+				return;
+			}
 			$candidates = array();
 			foreach($this->pools['main'] ?? array() as $broker){
 				if($broker->isConnected() and $broker->id >= 0){

@@ -104,8 +104,23 @@ jobs:
           for attempt in $(seq 1 30); do docker exec redis-auth redis-cli -p 6380 -a secret --no-auth-warning ping && break || sleep 1; done
           docker exec redis-auth redis-cli -p 6380 -a secret --no-auth-warning ACL SETUSER asyncio on '>secret' '~*' '&*' '+@all'
 
+      - name: Start the message brokers
+        run: |
+          docker run -d --name nats -p 4222:4222 nats:2 -js
+          docker run -d --name mosquitto -p 1883:1883 eclipse-mosquitto:2 mosquitto -c /mosquitto-no-auth.conf
+          docker run -d --name rabbitmq -p 5672:5672 -e RABBITMQ_DEFAULT_USER=asyncio -e RABBITMQ_DEFAULT_PASS=secret rabbitmq:3
+          docker run -d --name kafka -p 9092:9092 apache/kafka:3.9.0
+          for attempt in $(seq 1 60); do docker exec rabbitmq rabbitmq-diagnostics -q ping && break || sleep 2; done
+          for attempt in $(seq 1 60); do docker logs kafka 2>&1 | grep -q "Kafka Server started" && break || sleep 2; done
+
+      - name: Show the servers the tests will use
+        env:
+          ASYNCIO_AMQP: amqp://asyncio:secret@127.0.0.1:5672
+        run: php tests/run.php --services
+
       - name: Run the tests
         env:
           ASYNCIO_TEST_DRIVER: ${{ matrix.loop }}
           ASYNCIO_TEST_TIMEOUT: 180
+          ASYNCIO_AMQP: amqp://asyncio:secret@127.0.0.1:5672
         run: php tests/run.php

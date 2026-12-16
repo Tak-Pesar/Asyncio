@@ -21,12 +21,15 @@ use Swoole\Runtime;
 final class SwooleDriver implements Driver {
 	private static array $registry = array();
 	private static array $events = array();
+	private static array $watchers = array();
+	private static array $signals = array();
+	private static int $sequence = 0;
 
 	public function __construct(){
 		Event::cycle(self::sweep(...));
 		Coroutine::set([
 			'log_level'=>SWOOLE_LOG_TRACE,
-			'hook_flags'=>SWOOLE_HOOK_ALL,
+			'hook_flags'=>SWOOLE_HOOK_ALL & ~ SWOOLE_HOOK_SOCKETS,
 			'exit_condition'=>static function(){
 				$cids = Coroutine::list();
 				foreach($cids as $cid){
@@ -42,7 +45,7 @@ final class SwooleDriver implements Driver {
 			},
 			'enable_deadlock_check'=>false
 		]);
-		Runtime::enableCoroutine();
+		Runtime::enableCoroutine(SWOOLE_HOOK_ALL & ~ SWOOLE_HOOK_SOCKETS);
 	}
 	public static function sleep(float $seconds) : void {
 		Coroutine::sleep(max($seconds,0.001));
@@ -64,7 +67,7 @@ final class SwooleDriver implements Driver {
 		return strval($id);
 	}
 	public static function queue(callable $callback,mixed ...$args) : void {
-		$id = uniqid('queue_');
+		$id = 'queue_'.strval(++self::$sequence);
 		self::$registry[$id] = true;
 		Coroutine::create(function() use($callback,$args,$id) : void {
 			try {
@@ -75,7 +78,7 @@ final class SwooleDriver implements Driver {
 		});
 	}
 	public static function defer(callable $callback) : string {
-		$id = uniqid('defer_');
+		$id = 'defer_'.strval(++self::$sequence);
 		Event::defer(function() use($id,$callback) : void {
 			if(array_key_exists($id,self::$registry)){
 				call_user_func($callback);
@@ -86,69 +89,84 @@ final class SwooleDriver implements Driver {
 		return $id;
 	}
 	public static function onReadable(mixed $resource,callable $callback) : string {
-		/*
-		if(is_resource($resource)){
-			$stat = fstat($resource);
-			if(0100000 === ($stat['mode'] & 0100000)){
-				$id = uniqid('defer_');
-				$tick = function() use($callback,$id,$resource,&$tick) : void {
-					if(is_resource($resource) and array_key_exists($id,self::$registry)){
-						$callback($id,$resource);
-						Event::defer($tick);
-					} else {
-						unset(self::$registry[$id]);
-					}
-				};
-				Event::defer($tick);
-				self::$registry[$id] = true;
-				return $id;
-			}
-		}
-		*/
-		$id = uniqid('event_');
-		Event::add($resource,static fn(mixed $stream) : mixed => $callback($id,$stream),null,SWOOLE_EVENT_READ);
-		self::$registry[$id] = true;
-		self::$events[$id] = $resource;
-		return $id;
+		return self::watch($resource,$callback,'read');
 	}
 	public static function onWritable(mixed $resource,callable $callback) : string {
-		/*
-		if(is_resource($resource)){
-			$stat = fstat($resource);
-			if(0100000 === ($stat['mode'] & 0100000)){
-				$id = uniqid('defer_');
-				$tick = function() use($callback,$id,$resource,&$tick) : void {
-					if(is_resource($resource) and array_key_exists($id,self::$registry)){
-						$callback($id,$resource);
-						Event::defer($tick);
-					} else {
-						unset(self::$registry[$id]);
-					}
-				};
-				Event::defer($tick);
-				self::$registry[$id] = true;
-				return $id;
-			}
-		}
-		*/
-		$id = uniqid('event_');
-		Event::add($resource,null,static fn(mixed $stream) : mixed => $callback($id,$stream),SWOOLE_EVENT_WRITE);
+		return self::watch($resource,$callback,'write');
+	}
+	private static function watch(mixed $resource,callable $callback,string $kind) : string {
+		$id = 'event_'.strval(++self::$sequence);
+		$key = is_object($resource) ? 'o'.spl_object_id($resource) : 'r'.intval(is_resource($resource) ? get_resource_id($resource) : $resource);
+		$exists = array_key_exists($key,self::$watchers);
+		self::$watchers[$key] ??= array('resource'=>$resource,'read'=>array(),'write'=>array());
+		self::$watchers[$key][$kind][$id] = $callback;
 		self::$registry[$id] = true;
-		self::$events[$id] = $resource;
+		self::$events[$id] = array($key,$kind);
+		self::sync($key,$exists);
 		return $id;
 	}
+	private static function sync(string $key,bool $exists) : void {
+		$watcher = self::$watchers[$key];
+		$flags = (empty($watcher['read']) ? 0 : SWOOLE_EVENT_READ) | (empty($watcher['write']) ? 0 : SWOOLE_EVENT_WRITE);
+		if($flags === 0){
+			unset(self::$watchers[$key]);
+			if($exists){
+				@Event::del($watcher['resource']);
+			}
+		} else if($exists){
+			@Event::set($watcher['resource'],null,null,$flags);
+		} else {
+			$added = @Event::add($watcher['resource'],static fn() : null => self::dispatch($key,'read'),static fn() : null => self::dispatch($key,'write'),$flags);
+			if($added === false){
+				$ids = array_merge(array_keys($watcher['read']),array_keys($watcher['write']));
+				unset(self::$watchers[$key]);
+				foreach($ids as $id){
+					unset(self::$registry[$id],self::$events[$id]);
+				}
+				throw new \RuntimeException('Could not watch the resource');
+			}
+		}
+	}
+	private static function dispatch(string $key,string $kind) : void {
+		foreach(self::$watchers[$key][$kind] ?? array() as $id => $callback){
+			if(isset(self::$watchers[$key][$kind][$id])){
+				$callback($id,self::$watchers[$key]['resource']);
+			}
+		}
+	}
 	public static function onSignal(int $signal,callable $callback) : string {
-		Process::signal($signal,$callback);
-		return uniqid('signal_');
+		$id = 'signal_'.strval(++self::$sequence);
+		self::$signals[$signal][$id] = $callback;
+		self::$registry[$id] = true;
+		self::$events[$id] = array($signal,'signal');
+		if(count(self::$signals[$signal]) === 1){
+			Process::signal($signal,static function(int $signal) : void {
+				foreach(self::$signals[$signal] ?? array() as $id => $callback){
+					$callback($id,$signal);
+				}
+			});
+		}
+		return $id;
 	}
 	public static function cancel(string $id) : void {
-		if(is_string($id) and str_starts_with($id,'defer_')){
+		if(str_starts_with($id,'defer_') or str_starts_with($id,'queue_')){
 			unset(self::$registry[$id]);
-		} else if(is_string($id) and str_starts_with($id,'event_')){
+		} else if(str_starts_with($id,'event_')){
 			if(array_key_exists($id,self::$events)){
-				unset(self::$registry[$id]);
-				Event::del(self::$events[$id]);
-				unset(self::$events[$id]);
+				list($key,$kind) = self::$events[$id];
+				unset(self::$registry[$id],self::$events[$id],self::$watchers[$key][$kind][$id]);
+				if(array_key_exists($key,self::$watchers)){
+					self::sync($key,true);
+				}
+			}
+		} else if(str_starts_with($id,'signal_')){
+			if(array_key_exists($id,self::$events)){
+				$signal = self::$events[$id][0];
+				unset(self::$registry[$id],self::$events[$id],self::$signals[$signal][$id]);
+				if(empty(self::$signals[$signal])){
+					unset(self::$signals[$signal]);
+					@Process::signal($signal,null);
+				}
 			}
 		} else if(ctype_digit($id) and Timer::exists(intval($id))){
 			Timer::clear(intval($id));

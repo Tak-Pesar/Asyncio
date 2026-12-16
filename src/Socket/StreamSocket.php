@@ -6,9 +6,17 @@ namespace Tak\Asyncio\Socket;
 
 use Tak\Asyncio\Loop;
 
-use Tak\Asyncio\TimeoutCancellation;
+use Tak\Asyncio\TaskState;
+
+use Tak\Asyncio\Cancellation;
+
+use Tak\Asyncio\Errors\TimeoutError;
+
+use Tak\Asyncio\Errors\CancelledError;
 
 use Swoole\Coroutine\Socket;
+
+use Swoole\Runtime;
 
 class StreamSocket {
 	protected object $socket;
@@ -16,323 +24,476 @@ class StreamSocket {
 	private array $pending = [];
 	private bool $encrypted = false;
 	private int $domain = AF_INET;
+	private int $received = 0;
+	private int $sent = 0;
+	private int $reads = 0;
+	private int $writes = 0;
+	private ? float $activity = null;
 
-	public function __construct(int $domain = AF_INET,int $type = SOCK_STREAM,int $protocol = SOL_TCP){
-		switch(Loop::name()){
-			case 'Swoole':
-				$this->socket = new Socket($domain,$type,$protocol);
-				break;
-			case 'Revolt':
-				$this->socket = @socket_create($domain,$type,$protocol);
-				@socket_set_nonblock($this->socket);
-				break;
+	public function __construct(int $domain = AF_INET,int $type = SOCK_STREAM,int $protocol = SOL_TCP,bool $portable = false){
+		if(Loop::name() === 'Swoole' and $portable === false){
+			$this->socket = new Socket($domain,$type,$protocol);
+		} else {
+			$socket = @socket_create($domain,$type,$protocol);
+			if($socket === false){
+				throw new \RuntimeException('Could not create the socket , '.socket_strerror(socket_last_error()));
+			}
+			@socket_set_nonblock($socket);
+			$this->socket = $socket;
 		}
 		$this->domain = $domain;
 	}
-	public function bind(string $address,int $port) : bool {
-		$this->check($address,$port);
-		return match(Loop::name()){
-			'Swoole' => $this->socket->bind($address,$port),
-			'Revolt' => @socket_bind($this->socket,$address,$port)
-		};
-	}
-	public function listen(int $backlog) : bool {
-		return match(Loop::name()){
-			'Swoole' => $this->socket->listen($backlog),
-			'Revolt' => @socket_listen($this->socket,$backlog)
-		};
-	}
-	public function accept(float $timeout = -1) : object | false {
-		switch(Loop::name()){
-			case 'Swoole':
-				$client = $this->socket->accept($timeout);
-				break;
-			case 'Revolt':
-				$client = @socket_accept($this->socket);
-				if($client === false and in_array(socket_last_error(),array(SOCKET_EAGAIN,SOCKET_EWOULDBLOCK))){
-					$cancellation = $timeout > 0 ? new TimeoutCancellation($timeout) : null;
-					$cancellation?->throwIfCancelled();
-					$suspension = Loop::getSuspension();
-					$id = Loop::onReadable($this->getResource(),function(string $id) use($suspension) : void {
-						Loop::cancel($id);
-						$suspension->resume(@socket_accept($this->socket));
-					});
-					$this->pending[$id] = static function(? \Throwable $exception = null) use($suspension,$id) : void {
-						Loop::cancel($id);
-						$suspension->throw(is_null($exception) ? new \LogicException('Accepting connection timed out') : $exception);
-					};
-					$cancel = $cancellation?->subscribe($this->pending[$id]);
-					try {
-						$client = $suspension->suspend();
-					} finally {
-						unset($this->pending[$id]);
-						$cancellation?->unsubscribe($cancel);
-					}
-				}
-				if($client instanceof \Socket){
-					@socket_set_nonblock($client);
-				}
-				break;
-		}
-		return is_object($client) ? new class($client) extends StreamSocket {
+	public static function wrap(object $socket) : self {
+		return new class($socket) extends StreamSocket {
 			public function __construct(protected object $socket){
 			}
-		} : false;
+		};
 	}
-	public function connect(string $host,int $port,float $timeout = -1) : bool {
-		$this->check($host,$port);
-		switch(Loop::name()){
-			case 'Swoole':
-				return $this->socket->connect($host,$port,$timeout);
-			case 'Revolt':
-				if(@socket_connect($this->socket,$host,$port)){
-					return true;
+	public function bind(string $address,int $port = 0) : bool {
+		$this->check($address,$port);
+		if($this->socket instanceof Socket){
+			return $this->socket->bind($address,$port);
+		} else {
+			return @socket_bind($this->socket,$address,$port);
+		}
+	}
+	public function listen(int $backlog = 128) : bool {
+		if($this->socket instanceof Socket){
+			return $this->socket->listen($backlog);
+		} else {
+			return @socket_listen($this->socket,$backlog);
+		}
+	}
+	public function accept(float $timeout = -1,? Cancellation $cancellation = null) : object | false {
+		if($this->socket instanceof Socket){
+			$client = $this->guard(fn() : mixed => $this->socket->accept($timeout),SWOOLE_EVENT_READ,$cancellation);
+		} else {
+			while(($client = @socket_accept($this->socket)) === false){
+				if(in_array(socket_last_error($this->socket),array(SOCKET_EAGAIN,SOCKET_EWOULDBLOCK,SOCKET_EINTR,0))){
+					socket_clear_error($this->socket);
+					$this->wait(true,$timeout,'Accepting connection timed out',$cancellation);
 				} else {
-					if(in_array(socket_last_error($this->socket),array(SOCKET_EINPROGRESS,SOCKET_EALREADY))){
-						$cancellation = $timeout > 0 ? new TimeoutCancellation($timeout) : null;
-						$cancellation?->throwIfCancelled();
-						$suspension = Loop::getSuspension();
-						$id = Loop::onWritable($this->getResource(),function(string $id) use($suspension) : void {
-							Loop::cancel($id);
-							$suspension->resume($this->getOption(SO_ERROR) === 0);
-						});
-						$this->pending[$id] = static function(? \Throwable $exception = null) use($suspension,$id) : void {
-							Loop::cancel($id);
-							$suspension->throw(is_null($exception) ? new \LogicException('Connection timed out') : $exception);
-						};
-						$cancel = $cancellation?->subscribe($this->pending[$id]);
-						try {
-							return $suspension->suspend();
-						} finally {
-							unset($this->pending[$id]);
-							$cancellation?->unsubscribe($cancel);
-						}
-					} else {
-						return false;
-					}
+					break;
 				}
-		}
-	}
-	public function write(string $data,float $timeout = -1,int $flags = 0) : int | false {
-		if($this->isClosed() === false){
-			switch(Loop::name()){
-				case 'Swoole':
-					return $this->socket->sendAll($data,$timeout);
-				case 'Revolt':
-					$bytesWritten = 0;
-					$totalBytes = strlen($data);
-					if($this->encrypted){
-						$stream = $this->getResource();
-						while($bytesWritten < $totalBytes){
-							$result = @fwrite($stream,substr($data,$bytesWritten));
-							if($result === false){
-								return $bytesWritten > 0 ? $bytesWritten : false;
-							} else if($result === 0){
-								$this->wait(false,$timeout,'Writing to socket timed out');
-							} else {
-								$bytesWritten += $result;
-							}
-						}
-						return $bytesWritten;
-					}
-					while($bytesWritten < $totalBytes){
-						$chunk = substr($data,$bytesWritten);
-						$result = @socket_send($this->socket,$chunk,strlen($chunk),$flags);
-						if($result === false){
-							if(in_array(socket_last_error($this->socket),array(SOCKET_EAGAIN,SOCKET_EWOULDBLOCK))){
-								$cancellation = $timeout > 0 ? new TimeoutCancellation($timeout) : null;
-								$cancellation?->throwIfCancelled();
-								$suspension = Loop::getSuspension();
-								$id = Loop::onWritable($this->getResource(),function(string $id) use($suspension) : void {
-									Loop::cancel($id);
-									$suspension->resume(true);
-								});
-								$this->pending[$id] = static function(? \Throwable $exception = null) use($suspension,$id) : void {
-									Loop::cancel($id);
-									$suspension->throw(is_null($exception) ? new \LogicException('Writing to socket timed out') : $exception);
-								};
-								$cancel = $cancellation?->subscribe($this->pending[$id]);
-								try {
-									if($suspension->suspend() === false){
-										return $bytesWritten > 0 ? $bytesWritten : false;
-									}
-								} finally {
-									unset($this->pending[$id]);
-									$cancellation?->unsubscribe($cancel);
-								}
-								continue;
-							}
-							return $bytesWritten > 0 ? $bytesWritten : false;
-						} else if($result === 0){
-							return $bytesWritten > 0 ? $bytesWritten : false;
-						} else {
-							$bytesWritten += $result;
-						}
-					}
-					return $bytesWritten;
 			}
+			if($client instanceof \Socket){
+				@socket_set_nonblock($client);
+			}
+		}
+		return is_object($client) ? self::wrap($client) : false;
+	}
+	public function connect(string $host,int $port = 0,float $timeout = -1,? Cancellation $cancellation = null) : bool {
+		$this->check($host,$port);
+		if($this->socket instanceof Socket){
+			return boolval($this->guard(fn() : mixed => $this->socket->connect($host,$port,$timeout),SWOOLE_EVENT_WRITE,$cancellation));
+		} else if(@socket_connect($this->socket,$host,$port)){
+			return true;
+		} else if(in_array(socket_last_error($this->socket),array(SOCKET_EINPROGRESS,SOCKET_EALREADY))){
+			$this->wait(false,$timeout,'Connection timed out',$cancellation);
+			return $this->getOption(SO_ERROR) === 0;
 		} else {
 			return false;
 		}
 	}
-	public function read(? int $length = null,float $timeout = -1,int $flags = 0) : string | false {
-		if($this->isClosed() === false){
-			switch(Loop::name()){
-				case 'Swoole':
-					return is_null($length) ? $this->socket->recv(1 << 16,$timeout) : $this->socket->recvAll($length,$timeout);
-				case 'Revolt':
-					if($this->encrypted){
-						$stream = $this->getResource();
-						while(($buffer = @fread($stream,is_null($length) ? (1 << 16) : min($length,1 << 16))) === strval(null)){
-							if(feof($stream)){
-								return false;
-							}
-							$this->wait(true,$timeout,'Reading from socket timed out');
-						}
-						return is_string($buffer) ? $buffer : false;
+	public function write(string $data,float $timeout = -1,int $flags = 0,? Cancellation $cancellation = null) : int | false {
+		if($this->isClosed()){
+			return false;
+		}
+		$total = strlen($data);
+		$written = 0;
+		if($this->socket instanceof Socket){
+			$result = $this->guard(fn() : mixed => $this->socket->sendAll($data,$timeout),SWOOLE_EVENT_WRITE,$cancellation);
+			$written = intval($result);
+		} else if($this->encrypted){
+			$stream = $this->getResource();
+			while($written < $total){
+				$result = @fwrite($stream,$written === 0 ? $data : substr($data,$written,1 << 18));
+				if($result === false){
+					break;
+				} else if($result === 0){
+					if(feof($stream)){
+						break;
 					}
-					$buffer = strval(null);
-					$result = @socket_recv($this->socket,$buffer,is_null($length) ? (1 << 16) : min($length,1 << 16),is_null($length) ? 0 : $flags);
-					if($result === false and in_array(socket_last_error($this->socket),array(SOCKET_EAGAIN,SOCKET_EWOULDBLOCK))){
-						$cancellation = $timeout > 0 ? new TimeoutCancellation($timeout) : null;
-						$cancellation?->throwIfCancelled();
-						$suspension = Loop::getSuspension();
-						$id = Loop::onReadable($this->getResource(),function(string $id) use($suspension,&$buffer,$length,$flags) : void {
-							Loop::cancel($id);
-							$result = @socket_recv($this->socket,$buffer,is_null($length) ? (1 << 16) : min($length,1 << 16),is_null($length) ? 0 : $flags);
-							$suspension->resume($result);
-						});
-						$this->pending[$id] = static function(? \Throwable $exception = null) use($suspension,$id) : void {
-							Loop::cancel($id);
-							$suspension->throw(is_null($exception) ? new \LogicException('Reading from socket timed out') : $exception);
-						};
-						$cancel = $cancellation?->subscribe($this->pending[$id]);
-						try {
-							$result = $suspension->suspend();
-						} finally {
-							unset($this->pending[$id]);
-							$cancellation?->unsubscribe($cancel);
-						}
-					}
-					return $result ? $buffer : false;
+					$this->stall(false,$timeout,'Writing to socket timed out',$cancellation);
+				} else {
+					$written += $result;
+				}
 			}
+		} else {
+			while($written < $total){
+				$chunk = ($written === 0 and $total <= 1 << 18) ? $data : substr($data,$written,1 << 18);
+				$result = @socket_send($this->socket,$chunk,strlen($chunk),$flags);
+				if($result === false){
+					if(in_array(socket_last_error($this->socket),array(SOCKET_EAGAIN,SOCKET_EWOULDBLOCK,SOCKET_EINTR,SOCKET_ENOBUFS))){
+						$this->wait(false,$timeout,'Writing to socket timed out',$cancellation);
+					} else {
+						break;
+					}
+				} else if($result === 0){
+					break;
+				} else {
+					$written += $result;
+				}
+			}
+		}
+		$this->sent += $written;
+		$this->writes++;
+		return ($written > 0 or $total === 0) ? $written : false;
+	}
+	public function read(? int $length = null,float $timeout = -1,int $flags = 0,? Cancellation $cancellation = null) : string | false {
+		if($this->isClosed()){
+			return false;
+		}
+		$limit = is_null($length) ? (1 << 16) : max(1,min($length,1 << 16));
+		if($this->socket instanceof Socket){
+			$buffer = $this->guard(fn() : mixed => $this->socket->recv($limit,$timeout),SWOOLE_EVENT_READ,$cancellation);
+			if(is_string($buffer) === false or $buffer === strval(null)){
+				return false;
+			}
+		} else if($this->encrypted){
+			$stream = $this->getResource();
+			while(($buffer = @fread($stream,$limit)) === strval(null)){
+				if(feof($stream)){
+					return false;
+				}
+				$this->stall(true,$timeout,'Reading from socket timed out',$cancellation);
+			}
+			if(is_string($buffer) === false){
+				return false;
+			}
+		} else {
+			$buffer = strval(null);
+			while(($result = @socket_recv($this->socket,$buffer,$limit,is_null($length) ? 0 : $flags)) === false){
+				if(in_array(socket_last_error($this->socket),array(SOCKET_EAGAIN,SOCKET_EWOULDBLOCK,SOCKET_EINTR))){
+					$this->wait(true,$timeout,'Reading from socket timed out',$cancellation);
+				} else {
+					return false;
+				}
+			}
+			if($result === 0 or is_string($buffer) === false){
+				return false;
+			}
+		}
+		$this->received += strlen($buffer);
+		$this->reads++;
+		return $buffer;
+	}
+	public function sendTo(string $data,string $address,int $port = 0,float $timeout = -1,? Cancellation $cancellation = null) : int | false {
+		if($this->socket instanceof Socket){
+			$result = $this->guard(fn() : mixed => $this->socket->sendto($address,$port,$data),SWOOLE_EVENT_WRITE,$cancellation);
+		} else {
+			while(($result = @socket_sendto($this->socket,$data,strlen($data),0,$address,$port)) === false){
+				if(in_array(socket_last_error($this->socket),array(SOCKET_EAGAIN,SOCKET_EWOULDBLOCK,SOCKET_EINTR,SOCKET_ENOBUFS))){
+					$this->wait(false,$timeout,'Sending the datagram timed out',$cancellation);
+				} else {
+					return false;
+				}
+			}
+		}
+		if(is_int($result)){
+			$this->sent += $result;
+			$this->writes++;
+			return $result;
 		} else {
 			return false;
 		}
+	}
+	public function receiveFrom(int $length = 65535,float $timeout = -1,? Cancellation $cancellation = null) : array | false {
+		$address = null;
+		$port = 0;
+		if($this->socket instanceof Socket){
+			$peer = null;
+			$buffer = $this->guard(function() use($length,$timeout,& $peer) : mixed {
+				return $this->socket->recvfrom($peer,$timeout);
+			},SWOOLE_EVENT_READ,$cancellation);
+			if(is_string($buffer) === false){
+				return false;
+			}
+			$address = $peer['address'] ?? null;
+			$port = intval($peer['port'] ?? 0);
+			$buffer = substr($buffer,0,$length);
+		} else {
+			$buffer = strval(null);
+			while(($result = @socket_recvfrom($this->socket,$buffer,$length,0,$address,$port)) === false){
+				if(in_array(socket_last_error($this->socket),array(SOCKET_EAGAIN,SOCKET_EWOULDBLOCK,SOCKET_EINTR))){
+					$this->wait(true,$timeout,'Receiving the datagram timed out',$cancellation);
+				} else {
+					return false;
+				}
+			}
+			$buffer = strval($buffer);
+		}
+		$this->received += strlen($buffer);
+		$this->reads++;
+		return array($buffer,$address,intval($port));
 	}
 	public function isClosed() : bool {
-		switch(Loop::name()){
-			case 'Swoole':
-				return $this->socket->isClosed();
-			case 'Revolt':
-				try {
-					return boolval($this->getOption(SO_ERROR) !== 0 || $this->getPeerName() === false);
-				} catch(\Error){
-					return true;
-				}
+		if($this->socket instanceof Socket){
+			return $this->socket->isClosed();
+		} else {
+			try {
+				return boolval($this->getOption(SO_ERROR) !== 0 || $this->getPeerName() === false);
+			} catch(\Error){
+				return true;
+			}
+		}
+	}
+	public function isOpen() : bool {
+		if($this->socket instanceof Socket){
+			return $this->socket->isClosed() === false;
+		} else {
+			try {
+				return @socket_get_option($this->socket,SOL_SOCKET,SO_TYPE) !== false;
+			} catch(\Error){
+				return false;
+			}
 		}
 	}
 	public function checkLiveness() : bool {
 		if($this->isClosed()){
 			return false;
 		}
-		switch(Loop::name()){
-			case 'Swoole':
-				return $this->socket->checkLiveness();
-			case 'Revolt':
-				$buffer = strval(null);
-				$result = @socket_recv($this->socket,$buffer,1,MSG_PEEK | MSG_DONTWAIT);
-				if($result === false){
-					return in_array(socket_last_error($this->socket),array(SOCKET_EAGAIN,SOCKET_EWOULDBLOCK));
-				} else {
-					return $result > 0;
-				}
+		if($this->socket instanceof Socket){
+			return $this->socket->checkLiveness();
+		} else {
+			$buffer = strval(null);
+			$result = @socket_recv($this->socket,$buffer,1,MSG_PEEK | MSG_DONTWAIT);
+			if($result === false){
+				return in_array(socket_last_error($this->socket),array(SOCKET_EAGAIN,SOCKET_EWOULDBLOCK));
+			} else {
+				return $result > 0;
+			}
+		}
+	}
+	public function shutdown(int $how = 1) : bool {
+		try {
+			if($this->socket instanceof Socket){
+				return $this->socket->shutdown($how);
+			} else if($this->encrypted and is_resource($this->resource)){
+				return @stream_socket_shutdown($this->resource,$how);
+			} else {
+				return @socket_shutdown($this->socket,$how);
+			}
+		} catch(\Error){
+			return false;
 		}
 	}
 	public function close() : bool {
-		switch(Loop::name()){
-			case 'Swoole':
-				return $this->socket->close();
-			case 'Revolt':
-				try {
-					$pending = $this->pending;
-					$this->pending = [];
-					array_map(static fn(\Closure $callback) : mixed => $callback(new \RuntimeException('The socket was closed')),$pending);
-					@socket_close($this->socket);
-					if(is_resource($this->resource)){
-						@fclose($this->resource);
-					}
-					$this->resource = null;
-					$this->pending = [];
-					return true;
-				} catch(\Error){
-					return false;
+		if($this->socket instanceof Socket){
+			static $placeholder = null;
+			$socket = $this->socket;
+			$bound = boolval($socket->getBoundCid(SWOOLE_EVENT_READ) > 0 or $socket->getBoundCid(SWOOLE_EVENT_WRITE) > 0);
+			$result = $socket->close();
+			if($socket->isClosed() === false){
+				$socket->close();
+			}
+			if($bound){
+				if(is_null($placeholder)){
+					$placeholder = new Socket(AF_INET,SOCK_STREAM,SOL_TCP);
+					$placeholder->close();
 				}
+				$this->socket = $placeholder;
+			}
+			return $result;
+		} else {
+			try {
+				$pending = $this->pending;
+				$this->pending = [];
+				array_map(static fn(\Closure $callback) : mixed => $callback(new \RuntimeException('The socket was closed')),$pending);
+				@socket_close($this->socket);
+				if(is_resource($this->resource)){
+					@fclose($this->resource);
+				}
+				$this->resource = null;
+				$this->pending = [];
+				return true;
+			} catch(\Error){
+				return false;
+			}
 		}
 	}
 	public function getPeerName() : array | false {
-		switch(Loop::name()){
-			case 'Swoole':
-				return $this->socket->getpeername();
-			case 'Revolt':
-				if(@socket_getpeername($this->socket,$address,$port)){
-					return compact('address','port');
-				} else {
-					return false;
-				}
+		if($this->socket instanceof Socket){
+			return $this->socket->getpeername();
+		} else if(@socket_getpeername($this->socket,$address,$port)){
+			return compact('address','port');
+		} else {
+			return false;
 		}
 	}
 	public function getSockName() : array | false {
-		switch(Loop::name()){
-			case 'Swoole':
-				return $this->socket->getsockname();
-			case 'Revolt':
-				if(@socket_getsockname($this->socket,$address,$port)){
-					return compact('address','port');
-				} else {
-					return false;
-				}
+		if($this->socket instanceof Socket){
+			return $this->socket->getsockname();
+		} else if(@socket_getsockname($this->socket,$address,$port)){
+			return compact('address','port');
+		} else {
+			return false;
 		}
 	}
 	public function setOption(int $option,mixed $value,int $level = SOL_SOCKET) : bool {
-		return match(Loop::name()){
-			'Swoole' => $this->socket->setOption($level,$option,$value),
-			'Revolt' => @socket_set_option($this->socket,$level,$option,$value)
-		};
+		if($this->socket instanceof Socket){
+			return $this->socket->setOption($level,$option,$value);
+		} else {
+			return @socket_set_option($this->socket,$level,$option,$value);
+		}
 	}
 	public function getOption(int $option,int $level = SOL_SOCKET) : mixed {
-		return match(Loop::name()){
-			'Swoole' => $this->socket->getOption($level,$option),
-			'Revolt' => @socket_get_option($this->socket,$level,$option)
-		};
-	}
-	public function setupTls(TlsContext $context) : bool {
-		switch(Loop::name()){
-			case 'Swoole':
-				$this->socket->setProtocol($context->toSwooleConfig());
-				return $this->socket->sslHandshake();
-			case 'Revolt':
-				$stream = $this->getResource();
-				@stream_context_set_options($stream,$context->toStreamContext());
-				while(($result = @stream_socket_enable_crypto($stream,true,STREAM_CRYPTO_METHOD_TLS_CLIENT)) === 0){
-					$this->wait(true,-1,'TLS handshake was interrupted');
-				}
-				$this->encrypted = boolval($result);
-				return boolval($result);
+		if($this->socket instanceof Socket){
+			return $this->socket->getOption($level,$option);
+		} else {
+			return @socket_get_option($this->socket,$level,$option);
 		}
+	}
+	public function setupTls(TlsContext $context,bool $server = false,float $timeout = -1,? Cancellation $cancellation = null) : bool {
+		if($this->socket instanceof Socket){
+			if($context->requiresStream($server)){
+				throw new \LogicException('This TLS configuration needs a portable socket on the Swoole driver');
+			}
+			$this->socket->setProtocol(array('open_ssl'=>true) + $context->toSwooleConfig());
+			$this->encrypted = boolval($this->guard(fn() : mixed => $this->socket->sslHandshake(),SWOOLE_EVENT_READ,$cancellation,$timeout));
+			if($this->encrypted === false){
+				throw new \RuntimeException('TLS handshake failed'.(empty($this->socket->errMsg) ? ' , the certificate could not be verified or the peer closed the connection' : ' , '.$this->socket->errMsg));
+			}
+			return true;
+		} else {
+			$stream = $this->getResource();
+			@stream_context_set_options($stream,$context->toStreamContext($server));
+			$method = $context->getCryptoMethod($server);
+			error_clear_last();
+			while(($result = @stream_socket_enable_crypto($stream,true,$method)) === 0){
+				$this->stall(true,$timeout,'TLS handshake timed out',$cancellation,true);
+				error_clear_last();
+			}
+			$this->encrypted = boolval($result);
+			if($result === false){
+				$error = strval(error_get_last()['message'] ?? 'the peer closed the connection');
+				throw new \RuntimeException('TLS handshake failed , '.trim(strval(preg_replace('~^stream_socket_enable_crypto\(\)\s*:\s*~',strval(null),$error))));
+			}
+			return true;
+		}
+	}
+	public function isEncrypted() : bool {
+		return $this->encrypted;
+	}
+	public function isPortable() : bool {
+		return $this->socket instanceof Socket === false;
+	}
+	public function getTlsInfo() : ? array {
+		if($this->encrypted === false){
+			return null;
+		} else if($this->socket instanceof Socket){
+			return array('protocol'=>null,'cipher'=>null,'alpn'=>null,'certificate'=>null);
+		} else {
+			$stream = $this->getResource();
+			$crypto = stream_get_meta_data($stream)['crypto'] ?? array();
+			$certificate = stream_context_get_options($stream)['ssl']['peer_certificate'] ?? null;
+			$details = null;
+			if(is_object($certificate)){
+				$parsed = openssl_x509_parse($certificate) ?: array();
+				$details = array(
+					'subject'=>$parsed['subject'] ?? array(),
+					'issuer'=>$parsed['issuer'] ?? array(),
+					'validFrom'=>$parsed['validFrom_time_t'] ?? null,
+					'validTo'=>$parsed['validTo_time_t'] ?? null,
+					'names'=>array_values(array_filter(array_map(static fn(string $name) : ? string => str_starts_with(trim($name),'DNS:') ? substr(trim($name),4) : null,explode(chr(44),strval($parsed['extensions']['subjectAltName'] ?? null))))),
+					'fingerprint'=>openssl_x509_fingerprint($certificate,'sha256') ?: null
+				);
+			}
+			return array(
+				'protocol'=>$crypto['protocol'] ?? null,
+				'cipher'=>$crypto['cipher_name'] ?? null,
+				'alpn'=>$crypto['alpn_protocol'] ?? null,
+				'certificate'=>$details
+			);
+		}
+	}
+	public function getAlpnProtocol() : ? string {
+		if($this->encrypted and $this->socket instanceof Socket === false){
+			return stream_get_meta_data($this->getResource())['crypto']['alpn_protocol'] ?? null;
+		} else {
+			return null;
+		}
+	}
+	public function getStats() : array {
+		return array(
+			'received'=>$this->received,
+			'sent'=>$this->sent,
+			'reads'=>$this->reads,
+			'writes'=>$this->writes,
+			'encrypted'=>$this->encrypted,
+			'portable'=>$this->isPortable(),
+			'activity'=>$this->activity
+		);
 	}
 	public function getResource() : mixed {
 		if(is_resource($this->resource) === false){
-			if($this->resource = @socket_export_stream($this->socket)){
+			if($this->socket instanceof Socket){
+				throw new \RuntimeException('A native Swoole socket has no stream resource');
+			}
+			$hooks = Loop::name() === 'Swoole' ? Runtime::getHookFlags() : 0;
+			try {
+				$hooks === 0 || Runtime::setHookFlags(0);
+				$this->resource = @socket_export_stream($this->socket);
+			} finally {
+				$hooks === 0 || Runtime::setHookFlags($hooks);
+			}
+			if($this->resource){
 				@stream_set_blocking($this->resource,false);
+				@stream_set_read_buffer($this->resource,0);
+				@stream_set_write_buffer($this->resource,0);
 			} else {
 				throw new \RuntimeException('socket_export_stream() failed');
 			}
 		}
 		return $this->resource;
 	}
-	private function wait(bool $readable,float $timeout,string $message) : void {
-		$cancellation = $timeout > 0 ? new TimeoutCancellation($timeout) : null;
+	private function guard(\Closure $operation,int $event,? Cancellation $cancellation,float $timeout = -1) : mixed {
+		$cancellation = TaskState::cancellation($cancellation);
+		if(is_null($cancellation) and $timeout <= 0){
+			$result = $operation();
+		} else {
+			$cancellation?->throwIfCancelled();
+			$failure = null;
+			$socket = $this->socket;
+			$id = $cancellation?->subscribe(static function(? \Throwable $exception = null) use(& $failure,$socket,$event) : void {
+				$failure ??= is_null($exception) ? new CancelledError('The socket operation was cancelled') : $exception;
+				$socket->cancel($event);
+			});
+			$timer = $timeout > 0 ? Loop::delay($timeout,static function() use(& $failure,$socket,$event) : void {
+				$failure ??= new TimeoutError('Operation timed out');
+				$socket->cancel($event);
+			}) : null;
+			try {
+				$result = $operation();
+			} finally {
+				$cancellation?->unsubscribe($id);
+				is_null($timer) || Loop::cancel($timer);
+			}
+			if(is_null($failure) === false){
+				throw $failure;
+			}
+		}
+		if($result === false and $this->socket->errCode === SOCKET_ETIMEDOUT){
+			throw new TimeoutError('Operation timed out');
+		}
+		$this->activity = microtime(true);
+		return $result;
+	}
+	private function stall(bool $readable,float $timeout,string $message,? Cancellation $cancellation,bool $handshake = false) : void {
+		$read = null;
+		$write = array($this->socket);
+		$except = null;
+		$blocked = @socket_select($read,$write,$except,0,0) === 0;
+		if($readable and $handshake === false){
+			$this->wait(true,$timeout,$message,$cancellation,$blocked ? 0.05 : 0);
+		} else if($blocked){
+			$this->wait(false,$timeout,$message,$cancellation);
+		} else {
+			$this->wait(true,$timeout,$message,$cancellation,$handshake ? 0.25 : 0.05);
+		}
+	}
+	private function wait(bool $readable,float $timeout,string $message,? Cancellation $cancellation = null,float $poll = 0) : void {
+		$cancellation = TaskState::cancellation($cancellation);
 		$cancellation?->throwIfCancelled();
 		$suspension = Loop::getSuspension();
 		$callback = static function(string $id) use($suspension) : void {
@@ -342,14 +503,26 @@ class StreamSocket {
 		$id = $readable ? Loop::onReadable($this->getResource(),$callback) : Loop::onWritable($this->getResource(),$callback);
 		$this->pending[$id] = static function(? \Throwable $exception = null) use($suspension,$id,$message) : void {
 			Loop::cancel($id);
-			$suspension->throw(is_null($exception) ? new \LogicException($message) : $exception);
+			$suspension->throw(is_null($exception) ? new CancelledError($message) : $exception);
 		};
+		$timer = $timeout > 0 ? Loop::delay($timeout,static function() use($suspension,$id) : void {
+			Loop::cancel($id);
+			$suspension->throw(new TimeoutError('Operation timed out'));
+		}) : null;
+		$retry = $poll > 0 ? Loop::delay($poll,static function() use($suspension,$id) : void {
+			Loop::cancel($id);
+			$suspension->resume();
+		}) : null;
 		$cancel = $cancellation?->subscribe($this->pending[$id]);
 		try {
 			$suspension->suspend();
 		} finally {
 			unset($this->pending[$id]);
+			Loop::cancel($id);
+			is_null($timer) || Loop::cancel($timer);
+			is_null($retry) || Loop::cancel($retry);
 			$cancellation?->unsubscribe($cancel);
+			$this->activity = microtime(true);
 		}
 	}
 	private function check(string $ip,int $port) : void {
@@ -364,7 +537,7 @@ class StreamSocket {
 		}
 	}
 	public function __destruct(){
-		if($this->isClosed() === false){
+		if($this->isOpen()){
 			$this->close();
 		}
 	}

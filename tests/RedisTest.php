@@ -221,7 +221,7 @@ foreach(array(3,2) as $protocol){
 }
 
 test('redis : authenticates with a password , an ACL user and over TLS',function() : void {
-	$dsn = getenv('ASYNCIO_REDIS_AUTH') ?: 'redis://:secret@127.0.0.1:6380/2';
+	$dsn = Suite::service('redis_auth');
 	$config = parse_url($dsn);
 	try {
 		$redis = new Redis($dsn);
@@ -246,7 +246,7 @@ test('redis : authenticates with a password , an ACL user and over TLS',function
 	} finally {
 		$user->close();
 	}
-	$tls = getenv('ASYNCIO_REDIS_TLS') ?: 'rediss://:secret@127.0.0.1:6381?verify=0';
+	$tls = Suite::service('redis_tls');
 	try {
 		$secure = new Redis($tls);
 		$secure->connect();

@@ -502,7 +502,7 @@ The runner needs no test framework and no Composer , it works offline. `tests/bo
 ASYNCIO_REVOLT=/path/to/revolt/event-loop/src php tests/run.php
 ```
 
-Servers are taken from the environment and tests of unreachable servers are skipped , the tests never talk to anything outside `127.0.0.1` unless you point them there
+Servers are taken from the environment and tests of unreachable servers are skipped , the tests never talk to anything outside `127.0.0.1` unless you point them there , every option of the runner is described in [testing.md](testing.md)
 
 | Variable | Default |
 |------------|------------|
@@ -514,7 +514,7 @@ Servers are taken from the environment and tests of unreachable servers are skip
 | `ASYNCIO_REDIS_AUTH` | `redis://:secret@127.0.0.1:6380/2` |
 | `ASYNCIO_REDIS_TLS` | `rediss://:secret@127.0.0.1:6381?verify=0` |
 | `ASYNCIO_REVOLT` | `src` folder of `revolt/event-loop` when it is not in `vendor` |
-| `ASYNCIO_TEST_DRIVER` | Fails the run when the loop is not `Revolt` / `Swoole` as expected |
+| `ASYNCIO_TEST_DRIVER` | `revolt` , `swoole` or `both` , the same as `--driver` |
 | `ASYNCIO_TEST_TIMEOUT` | Seconds per test , default `60` |
 
 The SQLite tests compare the engine with `ext-sqlite3` when it is installed , the extension is only a reference in the tests and is never used by the library

@@ -10,6 +10,8 @@ use Tak\Asyncio\DeferredCancellation;
 
 use Tak\Asyncio\Sync\RateLimiter;
 
+use Tak\Asyncio\Process\Process;
+
 use Tak\Asyncio\Http\Uri;
 
 use Tak\Asyncio\Http\Auth;
@@ -1189,35 +1191,21 @@ test('http : upgrades to WebSocket and exchanges text , binary , fragmented and 
 });
 
 test('http : interoperates with curl and node over HTTP/1.1 and HTTP/2',function() : void {
-	$curl = trim(strval(@shell_exec('command -v curl 2>/dev/null')));
-	$node = trim(strval(@shell_exec('command -v node 2>/dev/null')));
+	$curl = strval(Process::find('curl'));
+	$node = strval(Process::find('node'));
 	($curl !== strval(null) or $node !== strval(null)) || skip('Neither curl nor node is installed');
 	function_exists('proc_open') || skip('The proc_open function is disabled');
 	$files = certificates();
-	$run = static function(array $command,float $timeout = 10) : array {
-		$process = proc_open($command,array(array('file','/dev/null','r'),array('pipe','w'),array('pipe','w')),$pipes);
-		is_resource($process) || skip('Could not start '.$command[0]);
-		stream_set_blocking($pipes[1],false);
-		stream_set_blocking($pipes[2],false);
-		$output = $errors = strval(null);
-		$deadline = microtime(true) + $timeout;
-		do {
-			delay(0.005);
-			$output .= stream_get_contents($pipes[1]);
-			$errors .= stream_get_contents($pipes[2]);
-			$status = proc_get_status($process);
-		} while($status['running'] and microtime(true) < $deadline);
-		$status['running'] and proc_terminate($process,9);
-		$output .= stream_get_contents($pipes[1]);
-		proc_close($process);
-		return array($output,$errors,$status['running'] ? -1 : $status['exitcode']);
+	$run = static function(array $command,float $timeout = 15) : array {
+		$result = Process::run($command,timeout : $timeout);
+		return array($result->stdout,$result->stderr,$result->code);
 	};
 	$server = httpServer(demo());
 	$secure = httpsServer(demo());
 	$plain = 'http://127.0.0.1:'.$server->getPort();
 	$tls = 'https://localhost:'.$secure->getPort();
 	if($curl !== strval(null)){
-		$features = strval(shell_exec($curl.' --version'));
+		$features = $run(array($curl,'--version'))[0];
 		same(array('{"id":1,"query":{"a":"b"},"version":"1.1","client":"127.0.0.1"}',0),array_values(array_diff_key($run(array($curl,'-s','--http1.1',$plain.'/users/1?a=b')),array(1=>true))));
 		same('curl upload',$run(array($curl,'-s','--http1.1','-X','PUT','-H','Transfer-Encoding: chunked','-d','curl upload',$plain.'/echo'))[0]);
 		same('home',$run(array($curl,'-s','--http1.1','--cacert',$files['ca'],$tls.'/'))[0]);
@@ -1266,13 +1254,12 @@ test('http : interoperates with curl and node over HTTP/1.1 and HTTP/2',function
 		setTimeout(() => console.log(JSON.stringify([plain.address().port,secure.address().port,clear.address().port])),100);
 		setTimeout(() => process.exit(0),15000);
 		JS);
-		$process = proc_open(array($node,$script,$files['key'],$files['cert']),array(array('file','/dev/null','r'),array('pipe','w'),array('file','/dev/null','w')),$pipes);
+		$process = Process::start(array($node,$script,$files['key'],$files['cert']),stdin : 'null',stderr : 'null');
 		try {
-			stream_set_blocking($pipes[1],false);
-			$line = strval(null);
-			for($i = 0;$i < 600 and str_contains($line,chr(10)) === false;$i++){
-				delay(0.01);
-				$line .= stream_get_contents($pipes[1]);
+			try {
+				$line = strval($process->getStdout()->readLine(1 << 16,8));
+			} catch(TimeoutError){
+				$line = strval(null);
 			}
 			$ports = json_decode($line,true);
 			is_array($ports) || skip('The node test server did not start');
@@ -1295,8 +1282,7 @@ test('http : interoperates with curl and node over HTTP/1.1 and HTTP/2',function
 			same('2.0',$prior->post('http://127.0.0.1:'.$ports[2].'/five',body : 'clear')->decode()['version']);
 			same(3000000,strlen($prior->get('http://127.0.0.1:'.$ports[2].'/big')->read()));
 		} finally {
-			proc_terminate($process,9);
-			proc_close($process);
+			$process->kill();
 			unlink($script);
 		}
 	}

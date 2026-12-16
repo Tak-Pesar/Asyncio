@@ -50,7 +50,7 @@ if($options['help']){
 		'  --services           print the real servers the tests look for and whether they answer',
 		'  --verbose            print the trace of every failure',
 		strval(null),
-		'Environment : ASYNCIO_TEST_DRIVER , ASYNCIO_TEST_TIMEOUT , ASYNCIO_STRESS , ASYNCIO_SWOOLE , ASYNCIO_AUTOLOAD , ASYNCIO_REVOLT , ASYNCIO_NO_COMPOSER',
+		'Environment : ASYNCIO_TEST_DRIVER , ASYNCIO_TEST_TIMEOUT , ASYNCIO_STRESS , ASYNCIO_SWOOLE , ASYNCIO_REVOLT',
 		'Servers     : '.implode(' , ',array_map(static fn(string $name) : string => 'ASYNCIO_'.strtoupper($name),array('mysql','mariadb','postgresql','mongodb','redis','redis_auth','redis_tls','nats','mqtt','amqp','kafka'))),
 		strval(null),
 		'Everything runs offline , the tests that need a real server are skipped when it does not answer'
@@ -87,17 +87,10 @@ if($driver === 'both' or ($driver === 'swoole' and extension_loaded('swoole') ==
 	exit($code);
 }
 
-$autoload = getenv('ASYNCIO_AUTOLOAD') ?: __DIR__.DIRECTORY_SEPARATOR.'autoload.php';
-
-if(is_file($autoload) === false){
-	fwrite(STDERR,'The autoloader '.$autoload.' was not found'.PHP_EOL);
-	exit(2);
-}
-
-require $autoload;
+require __DIR__.DIRECTORY_SEPARATOR.'bootstrap.php';
 
 if(class_exists(\Revolt\EventLoop::class) === false and extension_loaded('swoole') === false){
-	fwrite(STDERR,'The revolt/event-loop sources were not found and the swoole extension is not loaded , run composer install once , point ASYNCIO_REVOLT at a copy of revolt/event-loop or load the swoole extension'.PHP_EOL);
+	fwrite(STDERR,'The revolt event loop was not found , point ASYNCIO_REVOLT at the src folder of revolt/event-loop or load the swoole extension'.PHP_EOL);
 	exit(2);
 }
 

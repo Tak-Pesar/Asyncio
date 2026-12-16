@@ -15,7 +15,7 @@ The suite needs no test framework and no network , `tests/run.php` is the whole 
 - Every protocol is tested against a mock server that runs inside the test process : DNS , TLS , SOCKS5 and HTTP proxies , HTTP/1.1 , HTTP/2 , WebSocket , NATS with JetStream , MQTT , AMQP and Kafka
 - Tests that need a real server ( MySQL , MariaDB , PostgreSQL , MongoDB , Redis , NATS , MQTT , AMQP , Kafka ) look for it on `127.0.0.1` and are **skipped** when it does not answer
 - The same files run on **Revolt** and on **Swoole** , one option picks the driver
-- Composer is optional , see [Running offline](#-running-offline)
+- Composer is not needed , see [Running offline](#-running-offline)
 
 | File | What it covers |
 |------------|------------|
@@ -34,8 +34,6 @@ The suite needs no test framework and no network , `tests/run.php` is the whole 
 ## 🏁 Running the tests
 
 ```bash
-composer install
-
 php tests/run.php
 
 php tests/run.php --driver=both
@@ -90,9 +88,7 @@ php tests/run.php --exclude=curl,sqlite --repeat=5
 | `ASYNCIO_TEST_TIMEOUT` | Same as `--timeout` |
 | `ASYNCIO_STRESS` | Same as `--stress` |
 | `ASYNCIO_SWOOLE` | Same as `--swoole` |
-| `ASYNCIO_AUTOLOAD` | The autoloader to use instead of `tests/autoload.php` , worker processes load the same file |
-| `ASYNCIO_REVOLT` | The directory of a copy of `revolt/event-loop` when Composer is not used |
-| `ASYNCIO_NO_COMPOSER` | Set it to `1` to ignore `vendor/autoload.php` even when it exists |
+| `ASYNCIO_REVOLT` | The directory of a copy of `revolt/event-loop` when it is not in `vendor` |
 | `ASYNCIO_DRIVER` | Read by the library itself , `revolt` or `swoole` , see [Revolt and Swoole](../README.md#-revolt-and-swoole) |
 
 * * *
@@ -101,21 +97,20 @@ php tests/run.php --exclude=curl,sqlite --repeat=5
 
 Nothing in the suite opens a connection to the internet , the mock servers listen on `127.0.0.1` with a random port and the certificates for TLS are generated in the temporary directory
 
-Composer is only needed once to fetch `revolt/event-loop` , after that everything works without it. When Composer is not available at all there are three ways
+Composer is not needed either. `tests/bootstrap.php` loads the library straight from `src` and the helper files listed in `composer.json` , so the code that is tested is always the code in this folder
+
+- With `ext-swoole` loaded nothing else is needed
+- On Revolt the event loop is taken from `vendor/revolt/event-loop` when it is there , otherwise point `ASYNCIO_REVOLT` at any copy of `revolt/event-loop` on your disk , its root or its `src` folder
 
 ```bash
+php tests/run.php
+
 ASYNCIO_REVOLT=/path/to/revolt/event-loop php tests/run.php
 
 php -d extension=swoole tests/run.php --driver=swoole
-
-ASYNCIO_NO_COMPOSER=1 php tests/run.php
 ```
 
-- `tests/autoload.php` uses `vendor/autoload.php` when it exists
-- Otherwise it registers the `Tak\Asyncio\` namespace itself , loads the helper files listed in `composer.json` and looks for the Revolt sources in `ASYNCIO_REVOLT` , in `vendor/revolt/event-loop` and next to the project
-- With the Swoole driver no Revolt sources are needed at all
-
-A copy of `revolt/event-loop` is a plain directory of PHP files , downloading its archive once and pointing `ASYNCIO_REVOLT` at it is enough
+A copy of `revolt/event-loop` is a plain directory of PHP files , downloading its archive once is enough. Worker processes of the tests load the same `tests/bootstrap.php` , so they need no Composer either
 
 * * *
 

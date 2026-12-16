@@ -119,7 +119,7 @@ if($options['help']){
 		'  --json               print the numbers as JSON',
 		'  --list               print the names of the benchmarks',
 		strval(null),
-		'Environment : ASYNCIO_TEST_DRIVER , ASYNCIO_BENCH_SCALE , ASYNCIO_SWOOLE , ASYNCIO_AUTOLOAD , ASYNCIO_REVOLT , ASYNCIO_NO_COMPOSER',
+		'Environment : ASYNCIO_TEST_DRIVER , ASYNCIO_BENCH_SCALE , ASYNCIO_SWOOLE , ASYNCIO_REVOLT',
 		strval(null),
 		'Everything runs on 127.0.0.1 , the clients and the servers share one process and one loop'
 	)),PHP_EOL;
@@ -199,17 +199,10 @@ if($driver === 'both' or ($driver === 'swoole' and extension_loaded('swoole') ==
 	exit(0);
 }
 
-$autoload = getenv('ASYNCIO_AUTOLOAD') ?: __DIR__.DIRECTORY_SEPARATOR.'autoload.php';
-
-if(is_file($autoload) === false){
-	fwrite(STDERR,'The autoloader '.$autoload.' was not found'.PHP_EOL);
-	exit(2);
-}
-
-require $autoload;
+require __DIR__.DIRECTORY_SEPARATOR.'bootstrap.php';
 
 if(class_exists(\Revolt\EventLoop::class) === false and extension_loaded('swoole') === false){
-	fwrite(STDERR,'The revolt/event-loop sources were not found and the swoole extension is not loaded , run composer install once , point ASYNCIO_REVOLT at a copy of revolt/event-loop or load the swoole extension'.PHP_EOL);
+	fwrite(STDERR,'The revolt event loop was not found , point ASYNCIO_REVOLT at the src folder of revolt/event-loop or load the swoole extension'.PHP_EOL);
 	exit(2);
 }
 

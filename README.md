@@ -415,8 +415,6 @@ ASYNCIO_DRIVER=revolt php app.php
 ## 🧪 Tests
 
 ```bash
-composer install
-
 php tests/run.php
 
 php tests/run.php --driver=both
@@ -430,7 +428,7 @@ php tests/bench.php --driver=both
 
 - The suite needs no test framework and no network , every protocol is tested against a mock server inside the test process
 - Tests of real servers ( databases and brokers ) are skipped when the server does not answer on `127.0.0.1` , `php tests/run.php --services` shows which ones do
-- Without Composer : `ASYNCIO_REVOLT=/path/to/revolt/event-loop php tests/run.php` , or `php -d extension=swoole tests/run.php --driver=swoole`
+- Composer is not needed : the runner loads the library from `src` and Revolt from `vendor/revolt/event-loop` or from `ASYNCIO_REVOLT=/path/to/revolt/event-loop` , with `ext-swoole` not even that
 - `php tests/run.php --help` lists every option , [docs/testing.md](docs/testing.md) explains them , the stress tests and the benchmarks
 
 * * *

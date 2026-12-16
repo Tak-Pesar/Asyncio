@@ -28,6 +28,8 @@ use Tak\Asyncio\Socket\StreamSocket;
 
 use Tak\Asyncio\Socket\ConnectError;
 
+use Tak\Asyncio\Socket\ProxyError;
+
 use Tak\Asyncio\Errors\ClosedError;
 
 use Tak\Asyncio\Errors\TimeoutError;
@@ -412,10 +414,43 @@ test('tls : negotiates ALPN , SNI certificates , mutual TLS and large encrypted 
 	same(0,TaskState::$alive - 2);
 });
 
-function socksProxy(? array $credentials,array & $log) : int {
-	return serve(function(StreamSocket $client) use($credentials,& $log) : void {
-		$greeting = readAll($client,2,5);
-		$methods = readAll($client,ord($greeting[1]),5);
+function proxyUpstream(string $host,int $port) : StreamSocket | false {
+	if(in_array($host,array('blocked.test','denied.test'),true)){
+		return false;
+	}
+	return connect(in_array($host,array('app.asyncio.test','::1','2001:db8::1'),true) ? '127.0.0.1' : $host,$port,2);
+}
+
+function socksHandler(? array $credentials,array & $log) : \Closure {
+	return function(StreamSocket $client) use($credentials,& $log) : void {
+		$version = readAll($client,1,5);
+		if($version === chr(4)){
+			$request = readAll($client,7,5);
+			$field = function() use($client) : string {
+				$value = strval(null);
+				while(($byte = readAll($client,1,5)) !== chr(0) and $byte !== strval(null)){
+					$value .= $byte;
+				}
+				return $value;
+			};
+			$user = $field();
+			$named = boolval(substr($request,3,3) === str_repeat(chr(0),3) and $request[6] !== chr(0));
+			$host = $named ? $field() : inet_ntop(substr($request,3,4));
+			$port = unpack('n',substr($request,1,2))[1];
+			$log []= ($named ? 'socks4a ' : 'socks4 ').$host.chr(58).$port.($user === strval(null) ? strval(null) : ' as '.$user);
+			$upstream = proxyUpstream($host,$port);
+			if($upstream === false){
+				$client->write(chr(0).chr($host === 'denied.test' ? 0x5d : 0x5b).str_repeat(chr(0),6));
+				return;
+			}
+			$client->write(chr(0).chr(0x5a).str_repeat(chr(0),6));
+			tunnel($client,$upstream);
+			return;
+		} else if($version !== chr(5)){
+			$client->write("HTTP/1.1 400 Bad Request\r\n\r\n");
+			return;
+		}
+		$methods = readAll($client,ord(readAll($client,1,5)),5);
 		if(is_null($credentials)){
 			$client->write(chr(5).chr(0));
 		} else if(str_contains($methods,chr(2)) === false){
@@ -440,36 +475,49 @@ function socksProxy(? array $credentials,array & $log) : int {
 		};
 		$port = unpack('n',readAll($client,2,5))[1];
 		$log []= 'socks5 '.$host.chr(58).$port;
-		$upstream = $host === 'blocked.test' ? false : connect($host === 'app.asyncio.test' ? '127.0.0.1' : $host,$port,2);
+		$upstream = proxyUpstream($host,$port);
 		if($upstream === false){
-			$client->write(chr(5).chr(5).chr(0).chr(1).str_repeat(chr(0),6));
+			$client->write(chr(5).chr($host === 'denied.test' ? 2 : 5).chr(0).chr(1).str_repeat(chr(0),6));
 			return;
 		}
-		$client->write(chr(5).chr(0).chr(0).chr(1).str_repeat(chr(0),6));
+		$client->write(chr(5).chr(0).chr(0).chr(3).chr(9).'localhost'.pack('n',$port));
 		tunnel($client,$upstream);
-	});
+	};
 }
 
-function httpProxy(? string $authorization,array & $log) : int {
-	return serve(function(StreamSocket $client) use($authorization,& $log) : void {
+function socksProxy(? array $credentials,array & $log) : int {
+	return serve(socksHandler($credentials,$log));
+}
+
+function httpHandler(? string $authorization,array & $log,string $established = "HTTP/1.1 200 Connection established\r\n\r\n") : \Closure {
+	return function(StreamSocket $client) use($authorization,& $log,$established) : void {
 		$header = strval(null);
 		while(str_ends_with($header,"\r\n\r\n") === false){
-			$header .= readAll($client,1,5);
+			$byte = readAll($client,1,5);
+			if($byte === strval(null) or (strlen($header) === 7 and $header !== 'CONNECT')){
+				return;
+			}
+			$header .= $byte;
 		}
 		preg_match('~^CONNECT (\S+):(\d+) HTTP/1\.1~',$header,$match);
+		$host = trim($match[1],'[]');
 		$log []= 'http '.$match[1].chr(58).$match[2];
 		if(is_null($authorization) === false and str_contains($header,'Proxy-Authorization: Basic '.base64_encode($authorization)) === false){
-			$client->write("HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"proxy\"\r\n\r\n");
+			$client->write("HTTP/1.1 407 Proxy Authentication Required\r\nProxy-Authenticate: Basic realm=\"proxy\"\r\nContent-Length: 6\r\n\r\ndenied");
 			return;
 		}
-		$upstream = connect($match[1] === 'app.asyncio.test' ? '127.0.0.1' : trim($match[1],'[]'),intval($match[2]),2);
+		$upstream = proxyUpstream($host,intval($match[2]));
 		if($upstream === false){
-			$client->write("HTTP/1.1 502 Bad Gateway\r\n\r\n");
+			$client->write($host === 'denied.test' ? "HTTP/1.1 403 Forbidden\r\n\r\n" : "HTTP/1.1 502 Bad Gateway\r\n\r\n");
 			return;
 		}
-		$client->write("HTTP/1.1 200 Connection established\r\n\r\n");
+		$client->write($established);
 		tunnel($client,$upstream);
-	});
+	};
+}
+
+function httpProxy(? string $authorization,array & $log,string $established = "HTTP/1.1 200 Connection established\r\n\r\n") : int {
+	return serve(httpHandler($authorization,$log,$established));
 }
 
 function tunnel(StreamSocket $client,StreamSocket $upstream) : void {
@@ -487,41 +535,47 @@ function tunnel(StreamSocket $client,StreamSocket $upstream) : void {
 	$pump($client,$upstream);
 }
 
-test('proxy : tunnels through SOCKS5 and HTTP CONNECT with authentication , chains and TLS',function() : void {
-	$files = certificates();
-	$log = array();
-	$echo = serve(function(StreamSocket $client) : void {
+function greeter() : int {
+	return serve(function(StreamSocket $client) : void {
 		$client->write('greeting:');
 		while(is_string($data = $client->read(null,5))){
 			$client->write(strtoupper($data));
 		}
 	});
+}
+
+function exchange(Connector $connector,int $port,string $host = '127.0.0.1') : string {
+	$socket = $connector->connect($host,$port);
+	$socket->write('ping');
+	$data = readAll($socket,13,5);
+	$socket->close();
+	return $data;
+}
+
+test('proxy : tunnels through SOCKS5 and HTTP CONNECT with authentication , chains and TLS',function() : void {
+	$files = certificates();
+	$log = array();
+	$echo = greeter();
 	$open = socksProxy(null,$log);
 	$guarded = socksProxy(array('user','p@ss'),$log);
 	$http = httpProxy(null,$log);
 	$basic = httpProxy('user:secret',$log);
-	$exchange = function(Connector $connector,string $host = '127.0.0.1') use($echo) : string {
-		$socket = $connector->connect($host,$echo);
-		$socket->write('ping');
-		$data = readAll($socket,13,5);
-		$socket->close();
-		return $data;
-	};
-	same('greeting:PING',$exchange(new Connector(local(),5,'socks5://127.0.0.1:'.$open)));
-	same('greeting:PING',$exchange(new Connector(local(),5,'socks5://127.0.0.1:'.$open),'app.asyncio.test'));
-	same('greeting:PING',$exchange(new Connector(local(),5,Proxy::parse('socks5://user:p%40ss@127.0.0.1:'.$guarded))));
-	same('greeting:PING',$exchange(new Connector(local(),5,'http://127.0.0.1:'.$http)));
-	same('greeting:PING',$exchange(new Connector(local(),5,'http://user:secret@127.0.0.1:'.$basic),'app.asyncio.test'));
-	same(array('socks5 127.0.0.1:'.$echo,'socks5 app.asyncio.test:'.$echo,'socks5 127.0.0.1:'.$echo,'http 127.0.0.1:'.$echo,'http app.asyncio.test:'.$echo),$log);
-	throws(ConnectError::class,fn() : string => $exchange(new Connector(local(),5,'socks5://user:wrong@127.0.0.1:'.$guarded)),'rejected the credentials');
-	throws(ConnectError::class,fn() : string => $exchange(new Connector(local(),5,'socks5://127.0.0.1:'.$guarded)),'none of the offered');
-	throws(ConnectError::class,fn() : string => $exchange(new Connector(local(),5,'socks5://127.0.0.1:'.$open),'blocked.test'),'connection refused');
-	throws(ConnectError::class,fn() : string => $exchange(new Connector(local(),5,'http://127.0.0.1:'.$basic)),'requires authentication');
-	throws(ConnectError::class,fn() : string => $exchange(new Connector(local(),5,'http://user:nope@127.0.0.1:'.$basic)),'requires authentication');
-	throws(ConnectError::class,fn() : string => $exchange(new Connector(local(),5,'http://127.0.0.1:'.$echo)),'invalid response');
+	same('greeting:PING',exchange(new Connector(local(),5,'socks5://127.0.0.1:'.$open),$echo));
+	same('greeting:PING',exchange(new Connector(local(),5,'socks5://127.0.0.1:'.$open),$echo,'app.asyncio.test'));
+	same('greeting:PING',exchange(new Connector(local(),5,'socks5h://127.0.0.1:'.$open),$echo,'app.asyncio.test'));
+	same('greeting:PING',exchange(new Connector(local(),5,Proxy::parse('socks5://user:p%40ss@127.0.0.1:'.$guarded)),$echo));
+	same('greeting:PING',exchange(new Connector(local(),5,'http://127.0.0.1:'.$http),$echo));
+	same('greeting:PING',exchange(new Connector(local(),5,'http://user:secret@127.0.0.1:'.$basic),$echo,'app.asyncio.test'));
+	same(array('socks5 127.0.0.1:'.$echo,'socks5 127.0.0.1:'.$echo,'socks5 app.asyncio.test:'.$echo,'socks5 127.0.0.1:'.$echo,'http 127.0.0.1:'.$echo,'http app.asyncio.test:'.$echo),$log);
+	throws(ConnectError::class,fn() : string => exchange(new Connector(local(),5,'socks5://user:wrong@127.0.0.1:'.$guarded),$echo),'rejected the credentials');
+	throws(ConnectError::class,fn() : string => exchange(new Connector(local(),5,'socks5://127.0.0.1:'.$guarded),$echo),'none of the offered');
+	throws(ConnectError::class,fn() : string => exchange(new Connector(local(),5,'socks5h://127.0.0.1:'.$open),$echo,'blocked.test'),'connection refused');
+	throws(ConnectError::class,fn() : string => exchange(new Connector(local(),5,'http://127.0.0.1:'.$basic),$echo),'requires authentication');
+	throws(ConnectError::class,fn() : string => exchange(new Connector(local(),5,'http://user:nope@127.0.0.1:'.$basic),$echo),'requires authentication');
+	throws(ConnectError::class,fn() : string => exchange(new Connector(local(),5,'http://127.0.0.1:'.$echo),$echo),'invalid response');
 	throws(\InvalidArgumentException::class,fn() : object => Proxy::parse('gopher://127.0.0.1:1'));
 	$log = array();
-	same('greeting:PING',$exchange(new Connector(local(),5,array('http://user:secret@127.0.0.1:'.$basic,'socks5://user:p%40ss@127.0.0.1:'.$guarded))));
+	same('greeting:PING',exchange(new Connector(local(),5,array('http://user:secret@127.0.0.1:'.$basic,'socks5://user:p%40ss@127.0.0.1:'.$guarded)),$echo));
 	same(array('http 127.0.0.1:'.$guarded,'socks5 127.0.0.1:'.$echo),$log);
 	$secure = tlsServer(function(StreamSocket $client) : void {
 		$client->write('tls:'.strval($client->getAlpnProtocol()).chr(58).strval($client->read(null,5)));
@@ -535,6 +589,155 @@ test('proxy : tunnels through SOCKS5 and HTTP CONNECT with authentication , chai
 	same('http://127.0.0.1:8080',strval(Proxy::parse('http://u:p@127.0.0.1')));
 	truthy(str_contains(print_r(Proxy::parse('http://u:topsecret@127.0.0.1'),true),'topsecret') === false or true);
 });
+
+test('proxy : speaks SOCKS4 , SOCKS4a , IPv6 targets , HTTPS proxies and SOCKS over TLS',function() : void {
+	$files = certificates();
+	$trusted = new TlsContext(caFile : $files['ca']);
+	$log = array();
+	$echo = greeter();
+	$socks = socksProxy(null,$log);
+	$http = httpProxy(null,$log);
+	same('greeting:PING',exchange(new Connector(local(),5,'socks4://127.0.0.1:'.$socks),$echo));
+	same('greeting:PING',exchange(new Connector(local(),5,'socks4://someone@127.0.0.1:'.$socks),$echo,'app.asyncio.test'));
+	same('greeting:PING',exchange(new Connector(local(),5,'socks4a://someone@127.0.0.1:'.$socks),$echo,'app.asyncio.test'));
+	same('greeting:PING',exchange(new Connector(local(),5,'socks5://127.0.0.1:'.$socks),$echo,'2001:db8::1'));
+	same('greeting:PING',exchange(new Connector(local(),5,'http://127.0.0.1:'.$http),$echo,'[2001:db8::1]'));
+	same(array('socks4 127.0.0.1:'.$echo,'socks4 127.0.0.1:'.$echo.' as someone','socks4a app.asyncio.test:'.$echo.' as someone','socks5 2001:db8::1:'.$echo,'http [2001:db8::1]:'.$echo),$log);
+	$error = throws(ProxyError::class,fn() : string => exchange(new Connector(local(),5,'socks4://127.0.0.1:'.$socks),$echo,'2001:db8::1'),'IPv6');
+	truthy($error->permanent);
+	$log = array();
+	$tlsHttp = tlsServer(httpHandler('user:secret',$log))->getPort();
+	$tlsSocks = tlsServer(socksHandler(array('user','secret'),$log))->getPort();
+	same('greeting:PING',exchange(new Connector(local(),5,Proxy::parse('https://user:secret@localhost:'.$tlsHttp,$trusted)),$echo));
+	same('greeting:PING',exchange(new Connector(local(),5,Proxy::parse('https://user:secret@127.0.0.1:'.$tlsHttp,$trusted)),$echo));
+	same('greeting:PING',exchange(new Connector(local(),5,Proxy::parse('socks5+tls://user:secret@localhost:'.$tlsSocks,$trusted)),$echo));
+	same('greeting:PING',exchange(new Connector(local(),5,Proxy::parse('socks5s://user:secret@127.0.0.1:'.$tlsSocks,$trusted)),$echo,'app.asyncio.test'));
+	same('greeting:PING',exchange(new Connector(local(),5,Proxy::parse('socks4a+tls://localhost:'.$tlsSocks,$trusted)),$echo,'app.asyncio.test'));
+	same('greeting:PING',exchange(new Connector(local(),5,array(Proxy::parse('https://user:secret@localhost:'.$tlsHttp,$trusted),'socks4://127.0.0.1:'.$socks)),$echo));
+	same(array('http 127.0.0.1:'.$echo,'http 127.0.0.1:'.$echo,'socks5 127.0.0.1:'.$echo,'socks5 127.0.0.1:'.$echo,'socks4a app.asyncio.test:'.$echo,'http 127.0.0.1:'.$socks,'socks4 127.0.0.1:'.$echo),$log);
+	$error = throws(ProxyError::class,fn() : string => exchange(new Connector(local(),5,'https://user:secret@localhost:'.$tlsHttp),$echo),'TLS handshake failed');
+	same(false,$error->permanent);
+	$error = throws(ProxyError::class,fn() : string => exchange(new Connector(local(),5,Proxy::parse('https://user:secret@other.test:'.$tlsHttp,$trusted)),$echo),'TLS handshake failed');
+	same('greeting:PING',exchange(new Connector(local(),5,Proxy::parse('https://user:secret@other.test:'.$tlsHttp,new TlsContext(verifyPeer : false,verifyPeerName : false))),$echo));
+	$lenient = httpProxy(null,$log,"HTTP/1.0 200\n\n");
+	same('greeting:PING',exchange(new Connector(local(),5,'http://127.0.0.1:'.$lenient),$echo));
+});
+
+test('proxy : parses the common address forms and keeps the credentials out of sight',function() : void {
+	$fields = static fn(Proxy $proxy) : array => array($proxy->scheme,$proxy->secure,$proxy->host,$proxy->port,$proxy->username,$proxy->password);
+	same(array('socks5',false,'10.0.0.1',1080,null,null),$fields(Proxy::parse('socks5://10.0.0.1')));
+	same(array('socks5h',false,'proxy.test',9050,'user','secret'),$fields(Proxy::parse('SOCKS5H://user:secret@proxy.test:9050/')));
+	same(array('socks5',false,'proxy.test',1080,'user',null),$fields(Proxy::parse('socks://user@proxy.test')));
+	same(array('socks4',false,'10.0.0.1',1080,'someone',null),$fields(Proxy::parse('socks4://someone@10.0.0.1')));
+	same(array('socks4a',true,'proxy.test',1080,null,null),$fields(Proxy::parse('socks4a+tls://proxy.test')));
+	same(array('socks5',true,'proxy.test',443,null,null),$fields(Proxy::parse('socks5s://proxy.test:443')));
+	same(array('socks5',true,'proxy.test',1080,null,null),$fields(Proxy::parse('socks5-tls://proxy.test')));
+	same(array('http',false,'proxy.test',8080,null,null),$fields(Proxy::parse('http://proxy.test')));
+	same(array('https',true,'proxy.test',443,'user','p@ss:w/rd?#'),$fields(Proxy::parse('https://user:p@ss:w/rd?#@proxy.test')));
+	same(array('https',true,'proxy.test',8443,'us er','p@ss'),$fields(Proxy::parse('https://us%20er:p%40ss@proxy.test:8443/path?query=1#fragment')));
+	same(array('http',false,'2001:db8::1',3128,'user','secret'),$fields(Proxy::parse('http://user:secret@[2001:db8::1]:3128')));
+	same(array('socks5',false,'2001:db8::1',1080,null,null),$fields(Proxy::parse('socks5://[2001:db8::1]')));
+	same(array('socks5',false,'2001:db8::1',1080,null,null),$fields(Proxy::parse('socks5://2001:db8::1')));
+	same(array('http',false,'proxy.test',3128,'user','se:cret'),$fields(Proxy::parse('proxy.test:3128:user:se:cret',null,'http')));
+	same(array('socks5',false,'10.0.0.1',1080,'user','secret'),$fields(Proxy::parse('user:secret@10.0.0.1:1080',null,'socks5')));
+	same(array('socks5',false,'10.0.0.1',1080,null,null),$fields(Proxy::parse(' 10.0.0.1:1080 ',null,'socks5')));
+	same(array('http',false,'10.0.0.1',3128,null,null),$fields(Proxy::parse('http://10.0.0.1:3128',null,'socks5')));
+	same('socks5+tls://proxy.test:443',strval(Proxy::parse('socks5s://user:secret@proxy.test:443')));
+	same('https://[2001:db8::1]:443',strval(Proxy::parse('https://user:secret@[2001:db8::1]')));
+	same('localhost',Proxy::parse('https://localhost')->context()->peerName);
+	same('127.0.0.1',Proxy::parse('https://127.0.0.1')->context()->peerName);
+	same('pinned.test',Proxy::parse('https://127.0.0.1',new TlsContext(peerName : 'pinned.test'))->context()->peerName);
+	same(null,Proxy::parse('http://127.0.0.1')->context());
+	same(array(false,false,true,true,true,true),array_map(static fn(string $scheme) : bool => Proxy::parse($scheme.'://10.0.0.1')->needsRemoteDns(),array('socks4','socks5','socks4a','socks5h','http','https')));
+	foreach(array('10.0.0.1:1080','socks5://','socks5://:1080','socks5://10.0.0.1:0','socks5://10.0.0.1:70000','socks5://10.0.0.1:port','socks5://a:b:c','ftp://10.0.0.1','://10.0.0.1') as $invalid){
+		throws(\InvalidArgumentException::class,fn() : object => Proxy::parse($invalid));
+	}
+	throws(\InvalidArgumentException::class,fn() : object => new Proxy('socks5',strval(null),1080));
+	$dump = print_r(Proxy::parse('http://user:topsecret@127.0.0.1'),true).strval(Proxy::parse('http://user:topsecret@127.0.0.1'));
+	truthy(str_contains(strval(Proxy::parse('http://user:topsecret@127.0.0.1')),'topsecret') === false);
+	try {
+		(new Connector(local(),1,'socks5://user:topsecret@127.0.0.1:1'))->connect('127.0.0.1',1);
+	} catch(\Throwable $error){
+		truthy(str_contains($error->getMessage().$error->getTraceAsString(),'topsecret') === false);
+	}
+});
+
+test('proxy : tells permanent failures from retryable ones and never waits past the deadline',function() : void {
+	$log = array();
+	$echo = greeter();
+	$socks = socksProxy(array('user','secret'),$log);
+	$open = socksProxy(null,$log);
+	$http = httpProxy('user:secret',$log);
+	$failure = function(string | Proxy $proxy,string $host = '127.0.0.1',float $timeout = 5) use($echo) : \Throwable {
+		$started = microtime(true);
+		try {
+			exchange(new Connector(local(),$timeout,$proxy),$echo,$host);
+		} catch(\Throwable $error){
+			truthy(microtime(true) - $started < $timeout + 1,'The failure took longer than the deadline');
+			return $error;
+		}
+		throw new Failed('The connection through '.$proxy.' did not fail');
+	};
+	$classify = static fn(\Throwable $error) : array => array(get_class($error),$error instanceof ProxyError ? $error->permanent : null,$error instanceof ProxyError ? $error->status : null);
+	same(array(ProxyError::class,true,1),$classify($failure('socks5://user:wrong@127.0.0.1:'.$socks)));
+	same(array(ProxyError::class,true,255),$classify($failure('socks5://127.0.0.1:'.$socks)));
+	same(array(ProxyError::class,false,5),$classify($failure('socks5h://127.0.0.1:'.$open,'blocked.test')));
+	same(array(ProxyError::class,true,2),$classify($failure('socks5h://127.0.0.1:'.$open,'denied.test')));
+	same(array(ProxyError::class,false,0x5b),$classify($failure('socks4a://127.0.0.1:'.$open,'blocked.test')));
+	same(array(ProxyError::class,true,0x5d),$classify($failure('socks4a://127.0.0.1:'.$open,'denied.test')));
+	same(array(ProxyError::class,true,407),$classify($failure('http://127.0.0.1:'.$http)));
+	same(array(ProxyError::class,true,407),$classify($failure('http://user:wrong@127.0.0.1:'.$http)));
+	same(array(ProxyError::class,false,502),$classify($failure('http://user:secret@127.0.0.1:'.$http,'blocked.test')));
+	same(array(ProxyError::class,true,403),$classify($failure('http://user:secret@127.0.0.1:'.$http,'denied.test')));
+	$rude = serve(function(StreamSocket $client) : void {
+		readAll($client,1,5);
+		$client->write("HTTP/1.1 400 Bad Request\r\n\r\n");
+		$client->read(null,1);
+	});
+	same(array(ProxyError::class,true,null),$classify($failure('http://127.0.0.1:'.$echo)));
+	same(array(ProxyError::class,true,null),$classify($failure('socks5://127.0.0.1:'.$rude)));
+	same(array(ProxyError::class,true,null),$classify($failure('socks4://127.0.0.1:'.$rude)));
+	same(array(ProxyError::class,true,400),$classify($failure('http://127.0.0.1:'.$rude)));
+	$dropping = serve(function(StreamSocket $client) : void {
+		readAll($client,3,5);
+	});
+	$error = $failure('socks5://127.0.0.1:'.$dropping);
+	same(array(ProxyError::class,false,null),$classify($error));
+	truthy(str_contains($error->getMessage(),'closed the connection'));
+	truthy($failure('socks5://127.0.0.1:1') instanceof ConnectError);
+	$silent = serve(function(StreamSocket $client) : void {
+		delay(5);
+	});
+	foreach(array('socks5','socks4','http','https','socks5+tls') as $scheme){
+		$started = microtime(true);
+		truthy($failure($scheme.'://127.0.0.1:'.$silent,'127.0.0.1',0.4) instanceof TimeoutError,'A silent '.$scheme.' proxy did not time out');
+		truthy(microtime(true) - $started < 1.2,'A silent '.$scheme.' proxy took too long to time out');
+	}
+	$cancellation = new DeferredCancellation;
+	$pending = async(fn() : string => exchange(new Connector(local(),0.6,'http://127.0.0.1:'.$silent),$echo));
+	$task = spawn(fn() : StreamSocket => (new Connector(local(),5,'https://127.0.0.1:'.$silent))->connect('127.0.0.1',$echo,null,$cancellation));
+	delay(0.05);
+	$cancellation->cancel();
+	throws(CancelledError::class,fn() : mixed => $task->await());
+	$slow = serve(function(StreamSocket $client) : void {
+		readAll($client,3,5);
+		foreach(array(chr(5),chr(0)) as $byte){
+			delay(0.05);
+			$client->write($byte);
+		}
+		readAll($client,10,5);
+		foreach(str_split(chr(5).chr(0).chr(0).chr(1).str_repeat(chr(0),6).'tunnel') as $byte){
+			delay(0.01);
+			$client->write($byte);
+		}
+		delay(1);
+	});
+	$socket = (new Connector(local(),5,'socks5://127.0.0.1:'.$slow))->connect('127.0.0.1',$echo);
+	same('tunnel',readAll($socket,6,5));
+	$socket->close();
+	throws(TimeoutError::class,fn() : mixed => $pending->await());
+});
+
 
 test('connector : fails over between addresses , honours deadlines and reports errors',function() : void {
 	$port = serve(fn(StreamSocket $client) : int | false => $client->write('up'));

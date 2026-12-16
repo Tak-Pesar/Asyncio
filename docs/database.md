@@ -495,7 +495,7 @@ php tests/run.php
 php tests/run.php mysql
 ```
 
-The runner needs no test framework. Servers are taken from the environment and tests of unreachable servers are skipped
+The runner needs no test framework. Servers are taken from the environment and tests of unreachable servers are skipped , every option of the runner is described in [testing.md](testing.md)
 
 | Variable | Default |
 |------------|------------|
@@ -506,7 +506,7 @@ The runner needs no test framework. Servers are taken from the environment and t
 | `ASYNCIO_REDIS` | `redis://127.0.0.1:6379` |
 | `ASYNCIO_REDIS_AUTH` | `redis://:secret@127.0.0.1:6380/2` |
 | `ASYNCIO_REDIS_TLS` | `rediss://:secret@127.0.0.1:6381?verify=0` |
-| `ASYNCIO_TEST_DRIVER` | Fails the run when the loop is not `Revolt` / `Swoole` as expected |
+| `ASYNCIO_TEST_DRIVER` | `revolt` , `swoole` or `both` , the same as `--driver` |
 | `ASYNCIO_TEST_TIMEOUT` | Seconds per test , default `60` |
 
 The SQLite tests compare the engine with `ext-sqlite3` when it is installed , the extension is only a reference in the tests and is never used by the library

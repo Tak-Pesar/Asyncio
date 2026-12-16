@@ -1,7 +1,7 @@
 {
     "name": "taknone/asyncio",
     "license": "MIT",
-    "description": "A high-performance async framework for PHP supporting Swoole and Revolt loops",
+    "description": "A high-performance async framework for PHP supporting Swoole and Revolt loops with native sockets , DNS , HTTP , processes , databases and messaging",
     "type": "library",
     "keywords": [
         "async",
@@ -14,6 +14,24 @@
         "aiosocket",
         "aiodatabase",
         "fiber",
+        "aiohttp",
+        "http",
+        "http2",
+        "websocket",
+        "dns",
+        "tls",
+        "process",
+        "worker",
+        "nats",
+        "mqtt",
+        "amqp",
+        "rabbitmq",
+        "kafka",
+        "mysql",
+        "postgresql",
+        "redis",
+        "mongodb",
+        "sqlite",
         "coroutine",
         "revolt",
         "swoole",
@@ -49,6 +67,10 @@
     },
     "suggest": {
         "ext-swoole": "Required for high-performance Swoole coroutine support ( > 5.0.0 )",
-        "ext-pcntl": "Allows for better signal handling"
+        "ext-pcntl": "Allows for better signal handling",
+        "ext-openssl": "Required for TLS , DNSSEC and the SHA-2 based database authentication",
+        "ext-posix": "Allows resource limits for child processes",
+        "ext-zlib": "Allows compressed HTTP bodies and Kafka batches",
+        "ext-ev": "Lets the Revolt loop watch more than 1024 descriptors"
     }
 }

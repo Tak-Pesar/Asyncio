@@ -29,8 +29,8 @@ final class Server {
 		$this->connections = new TaskGroup(FailurePolicy::Ignore);
 		$this->limit = $maxConnections > 0 ? new Semaphore($maxConnections) : null;
 	}
-	public static function listen(string $address,int $port,? TlsContext $tls = null,int $backlog = 511,int $maxConnections = 0,bool $reusePort = false,float $handshakeTimeout = 10) : self {
-		$socket = new StreamSocket(str_contains($address,chr(58)) ? AF_INET6 : AF_INET,SOCK_STREAM,SOL_TCP,is_null($tls) === false);
+	public static function listen(string $address,int $port,? TlsContext $tls = null,int $backlog = 511,int $maxConnections = 0,bool $reusePort = false,float $handshakeTimeout = 10,bool $portable = false) : self {
+		$socket = new StreamSocket(str_contains($address,chr(58)) ? AF_INET6 : AF_INET,SOCK_STREAM,SOL_TCP,(is_null($tls) === false or $portable));
 		$socket->setOption(SO_REUSEADDR,1);
 		if($reusePort and defined('SO_REUSEPORT')){
 			$socket->setOption(SO_REUSEPORT,1);
@@ -41,11 +41,11 @@ final class Server {
 		}
 		return new self($socket,$tls,$maxConnections,$handshakeTimeout);
 	}
-	public static function unix(string $path,? TlsContext $tls = null,int $backlog = 511,int $maxConnections = 0,float $handshakeTimeout = 10) : self {
+	public static function unix(string $path,? TlsContext $tls = null,int $backlog = 511,int $maxConnections = 0,float $handshakeTimeout = 10,bool $portable = false) : self {
 		if(file_exists($path) and @filetype($path) === 'socket'){
 			@unlink($path);
 		}
-		$socket = new StreamSocket(AF_UNIX,SOCK_STREAM,0,is_null($tls) === false);
+		$socket = new StreamSocket(AF_UNIX,SOCK_STREAM,0,(is_null($tls) === false or $portable));
 		if($socket->bind($path,0) === false or $socket->listen($backlog) === false){
 			$socket->close();
 			throw new \RuntimeException('Could not listen on '.$path);

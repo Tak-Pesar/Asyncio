@@ -327,7 +327,7 @@ final class Amqp extends Session {
 					$topology[$key] = array($method,$arguments,$name);
 				}
 				$this->topology = $topology;
-				$temporary->close();
+				$temporary->close(true);
 			}
 			foreach($this->channels as $channel){
 				$channel->restore($names);

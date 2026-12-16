@@ -191,11 +191,11 @@ final class Channel {
 	public function getFailure() : ? \Throwable {
 		return $this->failure;
 	}
-	public function close() : void {
+	public function close(bool $internal = false) : void {
 		if($this->closed === false){
 			try {
 				if($this->open and $this->client->isConnected()){
-					$this->rpc(20,40,pack('n',200).Buffer::shortstr('Normal shutdown').pack('nn',0,0),array('20.41'));
+					$this->rpc(20,40,pack('n',200).Buffer::shortstr('Normal shutdown').pack('nn',0,0),array('20.41'),$internal);
 				}
 			} catch(\Throwable){
 			} finally {

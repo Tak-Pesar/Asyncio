@@ -14,7 +14,7 @@ use Tak\Asyncio\Errors\TimeoutError;
 
 use function Tak\Asyncio\async;
 
-final class Subscription implements \IteratorAggregate {
+final class Subscription implements \IteratorAggregate , \Countable {
 	private Queue $queue;
 	private bool $active = true;
 	private int $received = 0;
@@ -82,6 +82,13 @@ final class Subscription implements \IteratorAggregate {
 			$messages []= $message;
 		}
 		return $messages;
+	}
+	public function clear() : int {
+		$count = 0;
+		while($this->queue->tryPop($message)){
+			$count++;
+		}
+		return $count;
 	}
 	public function getIterator() : \Generator {
 		while(is_null($message = $this->receive()) === false){

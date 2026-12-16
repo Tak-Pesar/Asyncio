@@ -53,7 +53,7 @@ abstract class Suite {
 		return $dsn;
 	}
 	static public function cleanup() : void {
-		foreach(self::$servers as $server){
+		foreach(array_reverse(self::$servers) as $server){
 			try {
 				$server->close();
 			} catch(\Throwable){

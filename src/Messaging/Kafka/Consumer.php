@@ -31,7 +31,7 @@ final class Consumer {
 	private array $watermarks = array();
 	private bool $active = true;
 	private bool $rejoin = false;
-	private bool $beating = false;
+	private int $beating = -1;
 	private float $flushed = 0;
 	private int $rebalances = 0;
 
@@ -86,8 +86,8 @@ final class Consumer {
 		}
 		$pending = array();
 		foreach($this->acked as $key => $offset){
-			if($offset > ($this->committed[$key] ?? -1)){
-				list($topic,$partition) = explode(chr(0),$key);
+			list($topic,$partition) = explode(chr(0),$key);
+			if($offset > ($this->committed[$key] ?? -1) and in_array(intval($partition),$this->assignment[$topic] ?? array(),true)){
 				$pending[$topic][intval($partition)] = $offset;
 			}
 		}
@@ -140,8 +140,8 @@ final class Consumer {
 					is_null($this->group) ? $this->manual() : $this->join();
 					$this->rejoin = false;
 					$failures = 0;
-					if(is_null($this->group) === false and $this->beating === false){
-						$this->beating = true;
+					if(is_null($this->group) === false and $this->beating !== $this->generation){
+						$this->beating = $this->generation;
 						async($this->heartbeat(...),$this->generation)->ignore();
 					}
 					while($this->active and $this->rejoin === false){
@@ -236,6 +236,7 @@ final class Consumer {
 		$this->assignment = $assignment;
 		$this->positions = array();
 		$this->rebalances++;
+		$this->subscription->clear();
 		$body = Buffer::string($this->group).Buffer::list($assignment,static fn(array $partitions,string $topic) : string => Buffer::string($topic).Buffer::list($partitions,Buffer::int32(...)));
 		$reply = $this->coordinator->request(Broker::OFFSET_FETCH,$body);
 		$missing = array();
@@ -244,10 +245,11 @@ final class Consumer {
 				if($code !== 0){
 					throw Kafka::error($code,'The committed offsets of the group '.$this->group.' could not be read');
 				}
-				if($offset < 0){
+				$known = max($offset,$this->acked[$topic.chr(0).$partition] ?? -1);
+				if($known < 0){
 					$missing[$topic] []= $partition;
 				} else {
-					$this->positions[$topic.chr(0).$partition] = $offset;
+					$this->positions[$topic.chr(0).$partition] = $known;
 					$this->committed[$topic.chr(0).$partition] = $offset;
 				}
 			}
@@ -255,9 +257,9 @@ final class Consumer {
 		$this->reset($missing);
 		$this->client->emit('rebalance',$assignment,$this->subscription);
 	}
-	private function reset(array $partitions) : void {
+	private function reset(array $partitions,bool $fallback = false) : void {
 		foreach($partitions as $topic => $list){
-			if(is_int($this->offset) and $this->offset >= 0){
+			if(is_int($this->offset) and $this->offset >= 0 and $fallback === false){
 				foreach($list as $partition){
 					$this->positions[$topic.chr(0).$partition] = $this->offset;
 				}
@@ -333,7 +335,9 @@ final class Consumer {
 				$this->rejoin = true;
 			}
 		} finally {
-			$this->beating = false;
+			if($this->beating === $generation){
+				$this->beating = -1;
+			}
 		}
 	}
 	private function poll() : void {
@@ -386,7 +390,7 @@ final class Consumer {
 				foreach($partitions as list($partition,$code,$watermark,$data)){
 					$key = $topic.chr(0).$partition;
 					if($code === 1){
-						$this->reset(array($topic=>array($partition)));
+						$this->reset(array($topic=>array($partition)),true);
 						continue;
 					} else if($code !== 0){
 						$error = Kafka::error($code,'The partition '.$topic.chr(47).$partition.' could not be read');
@@ -412,9 +416,9 @@ final class Consumer {
 							}
 						};
 						$this->client->count('received');
+						$this->positions[$key] = $offset + 1;
 						$this->subscription->push(new Message($topic,strval($record['value']),$record['headers'],null,$record['key'],$offset,false,array('partition'=>$partition,'offset'=>$offset,'timestamp'=>$record['timestamp'],'highWatermark'=>$watermark,'tombstone'=>is_null($record['value'])),$acker));
 						if($this->active === false or $this->rejoin){
-							$this->positions[$key] = $offset + 1;
 							return;
 						}
 					}

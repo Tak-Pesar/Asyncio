@@ -34,6 +34,7 @@ final class Mqtt extends Session {
 	private array $acks = array();
 	private array $incoming = array();
 	private array $aliases = array();
+	private array $orphans = array();
 	private array $server = array();
 	private int $packet = 0;
 	private int $identifier = 0;
@@ -43,7 +44,7 @@ final class Mqtt extends Session {
 	private ? string $pinger = null;
 	private Waiters $slots;
 
-	public function __construct(string | array $servers = 'mqtt://127.0.0.1:1883',private int $version = 5,private ? string $clientId = null,private bool $cleanSession = true,private int $keepAlive = 60,private ? string $user = null,private ? string $password = null,private ? array $will = null,private int $sessionExpiry = 0,private int $receiveMaximum = 1024,private int $maxInflight = 1024,private int $maxPacketSize = 0,private float $ackTimeout = 30,private array $properties = array(),? Connector $connector = null,? TlsContext $tls = null,float $connectTimeout = 10,bool $reconnect = true,int $maxReconnects = -1,float $reconnectDelay = 0.25,float $maxReconnectDelay = 15){
+	public function __construct(string | array $servers = 'mqtt://127.0.0.1:1883',private int $version = 5,private ? string $clientId = null,private bool $cleanSession = true,private int $keepAlive = 60,private ? string $user = null,private ? string $password = null,private ? array $will = null,private int $sessionExpiry = 0,private int $receiveMaximum = 1024,private int $maxInflight = 1024,private int $maxPacketSize = 0,private float $ackTimeout = 30,private array $properties = array(),private int $maxOrphans = 1024,? Connector $connector = null,? TlsContext $tls = null,float $connectTimeout = 10,bool $reconnect = true,int $maxReconnects = -1,float $reconnectDelay = 0.25,float $maxReconnectDelay = 15){
 		parent::__construct($servers,$connector,$tls,$connectTimeout,$reconnect,$maxReconnects,$reconnectDelay,$maxReconnectDelay);
 		if(in_array($version,array(4,5),true) === false){
 			throw new MessagingError('The protocol version must be 4 for MQTT 3.1.1 or 5 for MQTT 5.0');
@@ -141,6 +142,12 @@ final class Mqtt extends Session {
 		},$identifier,array('qos'=>$qos,'options'=>$options,'manual'=>$manualAck));
 		$this->subscriptions[$topic] = $subscription;
 		is_null($identifier) || $this->identifiers[$identifier] = $topic;
+		foreach($this->orphans as $index => $message){
+			if(Packet::matches($topic,$message->topic)){
+				unset($this->orphans[$index]);
+				$subscription->push($message);
+			}
+		}
 		try {
 			$ack = $this->exchange(Packet::SUBSCRIBE,$this->filter($subscription));
 			$code = $ack->remaining() > 0 ? $ack->byte() : 0x80;
@@ -166,7 +173,7 @@ final class Mqtt extends Session {
 		return $this->present;
 	}
 	public function getStats() : array {
-		return $this->counters + array('connected'=>$this->isConnected(),'subscriptions'=>count($this->subscriptions),'inflight'=>count($this->pending),'version'=>$this->version === 5 ? '5.0' : '3.1.1');
+		return $this->counters + array('connected'=>$this->isConnected(),'subscriptions'=>count($this->subscriptions),'inflight'=>count($this->pending),'orphans'=>count($this->orphans),'version'=>$this->version === 5 ? '5.0' : '3.1.1');
 	}
 	protected function handshake(Connection $connection,array $server) : void {
 		$user = $this->user ?? $server['user'];
@@ -261,7 +268,7 @@ final class Mqtt extends Session {
 				case Packet::PUBACK:
 				case Packet::PUBCOMP:
 					$id = $packet->short();
-					$code = ($this->version === 5 and $packet->remaining() > 0) ? $packet->byte() : 0;
+					$code = ($this->version === 5 and $packet->type === Packet::PUBACK and $packet->remaining() > 0) ? $packet->byte() : 0;
 					$this->complete($id,$code >= 0x80 ? new MessagingError('The server refused the message : '.Packet::reason($code),$code) : null);
 					break;
 				case Packet::PUBREC:
@@ -323,7 +330,8 @@ final class Mqtt extends Session {
 				$filter = $this->identifiers[$identifier] ?? null;
 				is_null($filter) || $targets[$filter] = $this->subscriptions[$filter];
 			}
-		} else {
+		}
+		if(empty($targets)){
 			foreach($this->subscriptions as $filter => $subscription){
 				if(Packet::matches($filter,$topic)){
 					$targets[$filter] = $subscription;
@@ -346,8 +354,16 @@ final class Mqtt extends Session {
 			$acker = $manual ? static function(string $action) use($confirm) : void {
 				$action === 'progress' || $confirm();
 			} : null;
+			$message = new Message($topic,$body,$properties['userProperties'] ?? array(),$properties['responseTopic'] ?? null,null,$id,boolval($packet->flags & 8),$attributes,$acker);
 			foreach($targets as $subscription){
-				$subscription->push(new Message($topic,$body,$properties['userProperties'] ?? array(),$properties['responseTopic'] ?? null,null,$id,boolval($packet->flags & 8),$attributes,$acker));
+				$subscription->push($message);
+			}
+			if(empty($targets) and $this->maxOrphans > 0){
+				$this->orphans []= $message;
+				if(count($this->orphans) > $this->maxOrphans){
+					array_shift($this->orphans);
+				}
+				$this->emit('unhandled',$message);
 			}
 		}
 		if($qos > 0 and ($manual === false or $duplicate)){
@@ -397,7 +413,7 @@ final class Mqtt extends Session {
 		$now = microtime(true);
 		if($now - $this->heard > $this->keepAlive * 1.5){
 			$connection->fail(new MessagingError('The server did not answer within the keep alive time',0,null,true));
-		} else if($now - $this->sent >= $this->keepAlive * 0.5){
+		} else if($now - min($this->sent,$this->heard) >= $this->keepAlive * 0.5){
 			$this->sent = $now;
 			async(static function() use($connection) : void {
 				try {

@@ -99,6 +99,9 @@ final class Connection {
 			throw $error;
 		}
 		if(is_string($chunk) === false or $chunk === strval(null)){
+			if($this->closed){
+				throw $this->closed();
+			}
 			return false;
 		}
 		if($this->position > self::COMPACT){

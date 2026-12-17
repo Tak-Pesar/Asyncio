@@ -235,6 +235,8 @@ A proxy that answers with a refusal throws `Socket\ProxyError` , it extends `Con
 
 - A redirect is followed only to an absolute `http://` or `https://` address that is not the proxy itself , the tunnel is asked again from that host , a relative `Location` is a web page of the proxy and is reported as the error
 - The user and the password go along only when the redirect stays on the same host or carries its own , SOCKS has no redirect in its protocol
+- A redirect from a public proxy into a private , loopback or link local address is never followed , that is what a filter on the way to the proxy answers with when it replaces the proxy's reply by its block page , the error names the address and is `permanent`
+- A plain `http://` or `socks` proxy sends the target address unencrypted , anything between you and the proxy can read it and answer instead , an `https://` or `+tls` proxy hides it
 
 ```php
 use Tak\Asyncio\Socket\ProxyError;

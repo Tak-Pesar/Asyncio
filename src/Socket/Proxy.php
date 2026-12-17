@@ -176,8 +176,16 @@ final class Proxy {
 			throw new ProxyError(is_null($this->username) ? 'The proxy requires authentication' : 'The proxy requires authentication , it rejected the credentials',true,$status);
 		} else if($status < 200 or $status > 299){
 			$location = (in_array($status,self::REDIRECTS,true) and preg_match('~^Location[ \t]*:[ \t]*([^\r\n]*)~mi',$header,$match) === 1) ? trim($match[1]) : strval(null);
-			throw new ProxyError('The proxy refused the tunnel with the status '.$status.($reason === strval(null) ? strval(null) : chr(32).$reason).($location === strval(null) ? strval(null) : ' , it redirects to '.$location),in_array($status,array(400,403,405,501,505),true),$status,null,$location === strval(null) ? null : $location);
+			$note = match(true){
+				$location === strval(null) => strval(null),
+				self::local(trim(strval(parse_url($location,PHP_URL_HOST)),'[]')) and self::local($this->host) === false => ' , it redirects to the private address '.$location.' which is not followed',
+				default => ' , it redirects to '.$location
+			};
+			throw new ProxyError('The proxy refused the tunnel with the status '.$status.($reason === strval(null) ? strval(null) : chr(32).$reason).$note,in_array($status,array(400,403,405,501,505,...self::REDIRECTS),true),$status,null,$location === strval(null) ? null : $location);
 		}
+	}
+	private static function local(string $host) : bool {
+		return boolval(strcasecmp($host,'localhost') === 0 or (filter_var($host,FILTER_VALIDATE_IP) !== false and filter_var($host,FILTER_VALIDATE_IP,FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false));
 	}
 	public function redirect(string $location) : ? self {
 		$parts = parse_url(trim($location));
@@ -188,7 +196,7 @@ final class Proxy {
 		$host = trim($parts['host'],'[]');
 		$port = intval($parts['port'] ?? ($scheme === 'https' ? 443 : 80));
 		$same = boolval(strcasecmp($host,$this->host) === 0);
-		if($port < 1 or $port > 65535 or ($same and $port === $this->port and $scheme === $this->scheme)){
+		if($port < 1 or $port > 65535 or ($same and $port === $this->port and $scheme === $this->scheme) or (self::local($host) and self::local($this->host) === false)){
 			return null;
 		}
 		list($username,$password) = match(true){

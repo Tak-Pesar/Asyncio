@@ -784,7 +784,7 @@ test('proxy : follows the redirect of an HTTP proxy to another proxy and stops a
 	same(array('socks5 127.0.0.1:'.$first,'redirect 127.0.0.1:'.$echo,'socks5 127.0.0.1:'.$http,'http 127.0.0.1:'.$echo),$log);
 	$log = array();
 	$error = throws(ProxyError::class,fn() : string => exchange(new Connector(local(),5,'http://127.0.0.1:'.$first,maxRedirects : 0),$echo),'status 302 Found , it redirects to http://127.0.0.1:'.$http.'/');
-	same(array(false,302,'http://127.0.0.1:'.$http.'/'),array($error->permanent,$error->status,$error->location));
+	same(array(true,302,'http://127.0.0.1:'.$http.'/'),array($error->permanent,$error->status,$error->location));
 	same(1,count($log));
 	$relative = redirector('/login?next=1',$log);
 	$error = throws(ProxyError::class,fn() : string => exchange(new Connector(local(),5,'http://127.0.0.1:'.$relative),$echo),'it redirects to /login?next=1');
@@ -819,6 +819,19 @@ test('proxy : follows the redirect of an HTTP proxy to another proxy and stops a
 	same(null,$proxy->redirect('ftp://other.test'));
 	same(null,$proxy->redirect('http://other.test:0'));
 	same(null,Proxy::parse('socks5://proxy.test')->redirect('http://other.test:8080'));
+	foreach(array('http://10.10.34.35:80','http://127.0.0.1:8080/','http://192.168.1.1','http://[::1]:3128','http://localhost:8080','http://169.254.169.254/latest') as $location){
+		same(null,$proxy->redirect($location),'A redirect to '.$location.' was followed');
+		same(null,Proxy::parse('http://93.184.216.34:8080')->redirect($location),'A redirect to '.$location.' was followed');
+	}
+	same('http://10.0.0.2:8080',strval(Proxy::parse('http://10.0.0.1:8080')->redirect('http://10.0.0.2:8080')));
+	same('http://93.184.216.35:80',strval(Proxy::parse('http://10.0.0.1:8080')->redirect('http://93.184.216.35')));
+	$filtered = serve(function(StreamSocket $client) : void {
+		readAll($client,1,5);
+		$client->write('HTTP/1.1 302 Found'."\r\n".'Location: http://10.10.34.35:80'."\r\n\r\n");
+		$client->read(null,1);
+	});
+	$error = throws(ProxyError::class,fn() : string => exchange(new Connector(local(),5,'http://other.test:'.$filtered),$echo),'it redirects to the private address http://10.10.34.35:80 which is not followed');
+	same(array(true,302,'http://10.10.34.35:80'),array($error->permanent,$error->status,$error->location));
 });
 
 test('connector : fails over between addresses , honours deadlines and reports errors',function() : void {

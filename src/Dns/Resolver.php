@@ -58,7 +58,10 @@ final class Resolver {
 	}
 	public static function system(? string $path = null) : array {
 		$config = array('servers'=>array(),'search'=>array(),'ndots'=>1,'rotate'=>false);
-		$path ??= '/etc/resolv.conf';
+		if(is_null($path) and PHP_OS_FAMILY === 'Windows'){
+			return self::registry();
+		}
+		$path ??= is_readable('/etc/resolv.conf') ? '/etc/resolv.conf' : strval(getenv('PREFIX')).'/etc/resolv.conf';
 		$lines = is_readable($path) ? file($path,FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) : array();
 		foreach($lines as $line){
 			$parts = preg_split('/\s+/',trim(strval(preg_replace('/[#;].*$/',strval(null),$line))),-1,PREG_SPLIT_NO_EMPTY);
@@ -81,6 +84,34 @@ final class Resolver {
 		if(is_string($local) and $local !== strval(null)){
 			$config['search'] = preg_split('/\s+/',trim($local),-1,PREG_SPLIT_NO_EMPTY);
 		}
+		return $config;
+	}
+	public static function registry(? string $dump = null,? int $now = null) : array {
+		$config = array('servers'=>array(),'search'=>array(),'ndots'=>1,'rotate'=>false);
+		$dump ??= function_exists('shell_exec') ? strval(@shell_exec('reg query "HKLM\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters" /s 2>NUL')) : strval(null);
+		$keys = array();
+		$key = null;
+		foreach(preg_split('/\R/',$dump) as $line){
+			if(preg_match('/^HKEY_LOCAL_MACHINE\\\\.*\\\\Tcpip\\\\Parameters(\\\\.*)?$/i',trim($line),$match) === 1){
+				$key = strtolower(strval($match[1] ?? null));
+			} else if(is_null($key) === false and preg_match('/^\s+(\w+)\s+REG_\w+(?:\s+(.*))?$/',$line,$match) === 1){
+				$keys[$key][strtolower($match[1])] = trim(strval($match[2] ?? null));
+			}
+		}
+		$split = static fn(? string $value) : array => preg_split('/(?:[\s,]|\\\\0)+/',strval($value),-1,PREG_SPLIT_NO_EMPTY);
+		$ranked = array(array(),array(),array(),array());
+		foreach($keys as $key => $values){
+			$adapter = preg_match('/^\\\\interfaces\\\\[^\\\\]+$/',$key) === 1;
+			if($key === strval(null) or $adapter){
+				$leased = intval(strval($values['leaseterminatestime'] ?? 0),16) > ($now ?? time());
+				array_push($ranked[$adapter ? 1 : 0],...$split($values['nameserver'] ?? null));
+				array_push($ranked[$adapter ? ($leased ? 2 : 3) : 0],...$split($values['dhcpnameserver'] ?? null));
+			}
+		}
+		$servers = array_filter(array_merge($ranked[0],$ranked[1],$ranked[2]) ?: $ranked[3],static fn(string $server) : bool => filter_var($server,FILTER_VALIDATE_IP) !== false);
+		$config['servers'] = array_slice(array_values(array_unique($servers)),0,4);
+		$global = $keys[strval(null)] ?? array();
+		$config['search'] = $split(($global['searchlist'] ?? null) ?: ($global['domain'] ?? null) ?: ($global['dhcpdomain'] ?? null));
 		return $config;
 	}
 	public static function hostsFile(? string $path = null) : array {

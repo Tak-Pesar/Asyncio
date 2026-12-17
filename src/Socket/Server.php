@@ -31,7 +31,7 @@ final class Server {
 	}
 	public static function listen(string $address,int $port,? TlsContext $tls = null,int $backlog = 511,int $maxConnections = 0,bool $reusePort = false,float $handshakeTimeout = 10,bool $portable = false) : self {
 		$socket = new StreamSocket(str_contains($address,chr(58)) ? AF_INET6 : AF_INET,SOCK_STREAM,SOL_TCP,(is_null($tls) === false or $portable));
-		$socket->setOption(SO_REUSEADDR,1);
+		PHP_OS_FAMILY === 'Windows' or $socket->setOption(SO_REUSEADDR,1);
 		if($reusePort and defined('SO_REUSEPORT')){
 			$socket->setOption(SO_REUSEPORT,1);
 		}

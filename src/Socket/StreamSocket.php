@@ -88,7 +88,7 @@ class StreamSocket {
 			return boolval($this->guard(fn() : mixed => $this->socket->connect($host,$port,$timeout),SWOOLE_EVENT_WRITE,$cancellation));
 		} else if(@socket_connect($this->socket,$host,$port)){
 			return true;
-		} else if(in_array(socket_last_error($this->socket),array(SOCKET_EINPROGRESS,SOCKET_EALREADY))){
+		} else if(in_array(socket_last_error($this->socket),PHP_OS_FAMILY === 'Windows' ? array(SOCKET_EWOULDBLOCK,SOCKET_EINPROGRESS,SOCKET_EALREADY) : array(SOCKET_EINPROGRESS,SOCKET_EALREADY))){
 			$this->wait(false,$timeout,'Connection timed out',$cancellation);
 			return $this->getOption(SO_ERROR) === 0;
 		} else {
@@ -259,7 +259,7 @@ class StreamSocket {
 			return $this->socket->checkLiveness();
 		} else {
 			$buffer = strval(null);
-			$result = @socket_recv($this->socket,$buffer,1,MSG_PEEK | MSG_DONTWAIT);
+			$result = @socket_recv($this->socket,$buffer,1,defined('MSG_DONTWAIT') ? MSG_PEEK | MSG_DONTWAIT : MSG_PEEK);
 			if($result === false){
 				return in_array(socket_last_error($this->socket),array(SOCKET_EAGAIN,SOCKET_EWOULDBLOCK));
 			} else {

@@ -197,6 +197,7 @@ $secure = new Connector(proxy : new Proxy('https','proxy.example.com',443,'user'
 - The deadline covers resolving , connecting , the proxies and the TLS handshake together
 - `noDelay` and `keepAlive` are on by default , `bindTo` picks the local address , `family` forces `AF_INET` or `AF_INET6`
 - A failure throws `Socket\ConnectError` with the reason of the last attempt , a deadline throws `TimeoutError`
+- An HTTP proxy that answers `CONNECT` with `301` , `302` , `303` , `305` , `307` or `308` and a `Location` of another proxy is followed up to `maxRedirects` times ( `5` , `0` turns it off )
 
 | Proxy scheme | Behaviour |
 |------------|------------|
@@ -230,6 +231,10 @@ A proxy that answers with a refusal throws `Socket\ProxyError` , it extends `Con
 |------------|------------|
 | `permanent` | `true` when trying again can not help , wrong credentials , an unsupported method or a server that speaks another protocol |
 | `status` | The code of the proxy when it sent one , the HTTP status , the SOCKS5 reply or the SOCKS4 reply |
+| `location` | Where an HTTP proxy redirected to when it refused the tunnel with a `3xx` status , the same address is in the message |
+
+- A redirect is followed only to an absolute `http://` or `https://` address that is not the proxy itself , the tunnel is asked again from that host , a relative `Location` is a web page of the proxy and is reported as the error
+- The user and the password go along only when the redirect stays on the same host or carries its own , SOCKS has no redirect in its protocol
 
 ```php
 use Tak\Asyncio\Socket\ProxyError;
@@ -292,7 +297,7 @@ $private = new Resolver(['tls://1.1.1.1','https://dns.google/dns-query'],timeout
 $records = $private->secure('ietf.org',Record::A);
 ```
 
-- Servers come from `/etc/resolv.conf` , with `1.1.1.1` and `8.8.8.8` as the fallback , or from the constructor as `udp://` , `tcp://` , `tls://` and `https://` addresses
+- Servers come from `/etc/resolv.conf` ( `$PREFIX/etc/resolv.conf` on Termux ) , on Windows from the `Tcpip` registry key read once with `reg query` , with `1.1.1.1` and `8.8.8.8` as the fallback , or from the constructor as `udp://` , `tcp://` , `tls://` and `https://` addresses
 - `/etc/hosts` , search domains , `ndots` and `rotate` are honoured
 - A truncated UDP answer is asked again over TCP , EDNS is used with a payload of 1232 bytes
 - Answers are cached by their TTL up to `cacheSize` entries , negative answers for `negativeTtl` seconds , concurrent questions for the same name share one request
@@ -328,3 +333,4 @@ $records = $private->secure('ietf.org',Record::A);
 - No UDP through proxies
 - DNSSEC denial of existence is not validated , DNS over QUIC is not implemented , zone transfers are not implemented
 - Windows named pipes are not supported , unix sockets need a platform that has them
+- On Windows a listening socket does not set `SO_REUSEADDR` , there it would let another program take the same port

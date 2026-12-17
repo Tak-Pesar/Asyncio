@@ -14,7 +14,7 @@ use function Tak\Asyncio\Dns\resolver;
 
 function listen(string $address,int $port,int $backlog = 128) : StreamSocket | false {
 	$socket = socketConnector(str_contains($address,chr(58)) ? AF_INET6 : AF_INET);
-	$socket->setOption(SO_REUSEADDR,1);
+	PHP_OS_FAMILY === 'Windows' or $socket->setOption(SO_REUSEADDR,1);
 	return boolval($socket->bind($address,$port) and $socket->listen($backlog)) ? $socket : false;
 }
 

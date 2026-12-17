@@ -57,6 +57,8 @@ final class WorkerPool {
 			$count = intval(getenv('NUMBER_OF_PROCESSORS') ?: 0);
 			if($count < 1 and is_readable('/proc/cpuinfo')){
 				$count = preg_match_all('/^processor\s*:/m',strval(@file_get_contents('/proc/cpuinfo')));
+			} else if($count < 1 and in_array(PHP_OS_FAMILY,array('Darwin','BSD'),true) and function_exists('shell_exec')){
+				$count = intval(@shell_exec('sysctl -n hw.ncpu 2>/dev/null'));
 			}
 			$count = max(1,min(64,intval($count) ?: 4));
 		}

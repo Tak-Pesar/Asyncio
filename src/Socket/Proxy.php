@@ -13,6 +13,7 @@ use Tak\Asyncio\Errors\CancelledError;
 final class Proxy {
 	public const array PORTS = array('socks5'=>1080,'socks5h'=>1080,'socks4'=>1080,'socks4a'=>1080,'http'=>8080,'https'=>443);
 	public const array ALIASES = array('socks'=>'socks5','socks5s'=>'socks5+tls','socks5hs'=>'socks5h+tls','socks4s'=>'socks4+tls','socks4as'=>'socks4a+tls','http+tls'=>'https','connect'=>'http');
+	public const array REDIRECTS = array(301,302,303,305,307,308);
 	public const array SOCKS5 = array(1=>'general failure',2=>'connection not allowed by the ruleset',3=>'network unreachable',4=>'host unreachable',5=>'connection refused',6=>'TTL expired',7=>'command not supported',8=>'address type not supported');
 	public const array SOCKS4 = array(0x5b=>'request rejected or failed',0x5c=>'the proxy could not reach identd on the client',0x5d=>'identd reported a different user');
 
@@ -174,8 +175,28 @@ final class Proxy {
 		if($status === 407 or $status === 401){
 			throw new ProxyError(is_null($this->username) ? 'The proxy requires authentication' : 'The proxy requires authentication , it rejected the credentials',true,$status);
 		} else if($status < 200 or $status > 299){
-			throw new ProxyError('The proxy refused the tunnel with the status '.$status.($reason === strval(null) ? strval(null) : chr(32).$reason),in_array($status,array(400,403,405,501,505),true),$status);
+			$location = (in_array($status,self::REDIRECTS,true) and preg_match('~^Location[ \t]*:[ \t]*([^\r\n]*)~mi',$header,$match) === 1) ? trim($match[1]) : strval(null);
+			throw new ProxyError('The proxy refused the tunnel with the status '.$status.($reason === strval(null) ? strval(null) : chr(32).$reason).($location === strval(null) ? strval(null) : ' , it redirects to '.$location),in_array($status,array(400,403,405,501,505),true),$status,null,$location === strval(null) ? null : $location);
 		}
+	}
+	public function redirect(string $location) : ? self {
+		$parts = parse_url(trim($location));
+		$scheme = strtolower(strval($parts['scheme'] ?? null));
+		if(is_array($parts) === false or isset($parts['host']) === false or in_array($this->scheme,array('http','https'),true) === false or in_array($scheme,array('http','https'),true) === false){
+			return null;
+		}
+		$host = trim($parts['host'],'[]');
+		$port = intval($parts['port'] ?? ($scheme === 'https' ? 443 : 80));
+		$same = boolval(strcasecmp($host,$this->host) === 0);
+		if($port < 1 or $port > 65535 or ($same and $port === $this->port and $scheme === $this->scheme)){
+			return null;
+		}
+		list($username,$password) = match(true){
+			isset($parts['user']) => array(rawurldecode($parts['user']),isset($parts['pass']) ? rawurldecode($parts['pass']) : null),
+			$same => array($this->username,$this->password),
+			default => array(null,null)
+		};
+		return new self($scheme,$host,$port,$username,$password,$this->tls);
 	}
 	private function send(StreamSocket $socket,string $data,float $timeout,? Cancellation $cancellation) : void {
 		if($socket->write($data,$timeout,0,$cancellation) !== strlen($data)){

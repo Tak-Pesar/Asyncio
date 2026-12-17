@@ -25,11 +25,11 @@ final class Process {
 	public const int SIGINT = 2;
 	public const int SIGQUIT = 3;
 	public const int SIGKILL = 9;
-	public const int SIGUSR1 = 10;
-	public const int SIGUSR2 = 12;
+	public const int SIGUSR1 = (PHP_OS_FAMILY === 'Darwin' or PHP_OS_FAMILY === 'BSD') ? 30 : (PHP_OS_FAMILY === 'Solaris' ? 16 : 10);
+	public const int SIGUSR2 = (PHP_OS_FAMILY === 'Darwin' or PHP_OS_FAMILY === 'BSD') ? 31 : (PHP_OS_FAMILY === 'Solaris' ? 17 : 12);
 	public const int SIGTERM = 15;
-	public const int SIGCONT = 18;
-	public const int SIGSTOP = 19;
+	public const int SIGCONT = (PHP_OS_FAMILY === 'Darwin' or PHP_OS_FAMILY === 'BSD') ? 19 : (PHP_OS_FAMILY === 'Solaris' ? 25 : 18);
+	public const int SIGSTOP = (PHP_OS_FAMILY === 'Darwin' or PHP_OS_FAMILY === 'BSD') ? 17 : (PHP_OS_FAMILY === 'Solaris' ? 23 : 19);
 
 	private const array LIMITS = array('core'=>'POSIX_RLIMIT_CORE','cpu'=>'POSIX_RLIMIT_CPU','data'=>'POSIX_RLIMIT_DATA','filesize'=>'POSIX_RLIMIT_FSIZE','files'=>'POSIX_RLIMIT_NOFILE','memory'=>'POSIX_RLIMIT_AS','processes'=>'POSIX_RLIMIT_NPROC','stack'=>'POSIX_RLIMIT_STACK');
 
@@ -154,7 +154,7 @@ final class Process {
 		if(DIRECTORY_SEPARATOR === chr(92)){
 			return self::start(array(getenv('COMSPEC') ?: 'cmd.exe','/D','/C',$line),...$options);
 		} else {
-			return self::start(array('/bin/sh','-c',$line),...$options);
+			return self::start(array(is_file('/bin/sh') ? '/bin/sh' : 'sh','-c',$line),...$options);
 		}
 	}
 	public static function run(array $command,string | iterable | null $input = null,int $limit = 1 << 26,bool $check = false,mixed ...$options) : Result {

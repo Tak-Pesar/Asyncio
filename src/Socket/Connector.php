@@ -20,7 +20,7 @@ final class Connector {
 	private array $proxies = array();
 	private array $stats = array('attempts'=>0,'connected'=>0,'failed'=>0);
 
-	public function __construct(private readonly ? Resolver $resolver = null,private readonly float $timeout = 10,Proxy | string | array | null $proxy = null,private readonly bool $noDelay = true,private readonly bool $keepAlive = true,private readonly ? string $bindTo = null,private readonly ? int $family = null,private readonly int $maxAddresses = 4){
+	public function __construct(private readonly ? Resolver $resolver = null,private readonly float $timeout = 10,Proxy | string | array | null $proxy = null,private readonly bool $noDelay = true,private readonly bool $keepAlive = true,private readonly ? string $bindTo = null,private readonly ? int $family = null,private readonly int $maxAddresses = 4,private readonly int $maxRedirects = 5){
 		foreach(is_array($proxy) ? $proxy : array_filter(array($proxy)) as $hop){
 			$this->proxies []= is_string($hop) ? Proxy::parse($hop) : $hop;
 		}
@@ -35,22 +35,31 @@ final class Connector {
 			$left = $deadline - microtime(true);
 			return $left > 0 ? $left : throw new TimeoutError('Connecting to '.$host.chr(58).$port.' timed out');
 		};
-		$host = trim($host,'[]');
-		$first = $this->proxies[0] ?? null;
+		try {
+			$socket = $this->route($this->proxies,trim($host,'[]'),$port,$tls,$cancellation,$deadline,$remaining,$this->maxRedirects);
+			$this->stats['connected']++;
+			return $socket;
+		} catch(\Throwable $error){
+			$this->stats['failed']++;
+			throw $error;
+		}
+	}
+	private function route(array $proxies,string $host,int $port,? TlsContext $tls,? Cancellation $cancellation,? float $deadline,\Closure $remaining,int $redirects) : StreamSocket {
+		$first = $proxies[0] ?? null;
 		$endpoint = is_null($first) ? array($host,$port) : array($first->host,$first->port);
 		$resolver = $this->resolver ?? resolver();
 		try {
 			$addresses = $resolver->resolve($endpoint[0],$this->family,$cancellation);
 		} catch(\Throwable $error){
-			$this->stats['failed']++;
 			throw new ConnectError($error->getMessage(),0,$error);
 		}
 		if(is_null($tls) === false and is_null($tls->peerName)){
 			$tls = $tls->withPeerName($host);
 		}
-		$portable = boolval(Loop::name() === 'Swoole' and ($tls?->requiresStream() or array_filter($this->proxies,static fn(Proxy $proxy) : bool => boolval($proxy->context()?->requiresStream()))));
+		$portable = boolval(Loop::name() === 'Swoole' and ($tls?->requiresStream() or array_filter($proxies,static fn(Proxy $proxy) : bool => boolval($proxy->context()?->requiresStream()))));
 		$addresses = array_slice($addresses,0,max(1,$this->maxAddresses));
 		$failure = null;
+		$moved = null;
 		foreach($addresses as $index => $address){
 			$this->stats['attempts']++;
 			$socket = new StreamSocket(str_contains($address,chr(58)) ? AF_INET6 : AF_INET,SOCK_STREAM,SOL_TCP,$portable);
@@ -65,28 +74,40 @@ final class Connector {
 				}
 				$this->noDelay and $socket->setOption(TCP_NODELAY,1,SOL_TCP);
 				$this->keepAlive and $socket->setOption(SO_KEEPALIVE,1);
-				foreach($this->proxies as $position => $proxy){
-					$next = $this->proxies[$position + 1] ?? null;
+				foreach($proxies as $position => $proxy){
+					$next = $proxies[$position + 1] ?? null;
 					$target = is_null($next) ? array($host,$port) : array($next->host,$next->port);
 					if($proxy->needsRemoteDns() === false and filter_var($target[0],FILTER_VALIDATE_IP) === false){
 						$target[0] = current($resolver->resolve($target[0],$proxy->scheme === 'socks4' ? AF_INET : $this->family,$cancellation));
 					}
-					$proxy->tunnel($socket,$target[0],$target[1],$remaining(),$cancellation);
+					try {
+						$proxy->tunnel($socket,$target[0],$target[1],$remaining(),$cancellation);
+					} catch(ProxyError $error){
+						$hop = ($redirects > 0 and is_null($error->location) === false) ? $proxy->redirect($error->location) : null;
+						$moved = is_null($hop) ? null : array_replace($proxies,array($position=>$hop));
+						throw $error;
+					}
 				}
 				if(is_null($tls) === false){
 					$socket->setupTls($tls,false,$remaining(),$cancellation);
 				}
-				$this->stats['connected']++;
 				return $socket;
 			} catch(\Throwable $error){
 				$socket->close();
 				$failure = $error;
+				if(is_null($moved) === false){
+					try {
+						return $this->route($moved,$host,$port,$tls,$cancellation,$deadline,$remaining,$redirects - 1);
+					} catch(ConnectError $next){
+						$message = 'The proxy '.$proxy.' redirected to '.$moved[$position].' , '.$next->getMessage();
+						throw $next instanceof ProxyError ? new ProxyError($message,$next->permanent,$next->status,$next,$next->location) : new ConnectError($message,0,$next);
+					}
+				}
 				if($cancellation?->isRequested() or cancellation()?->isRequested() or (is_null($deadline) === false and microtime(true) >= $deadline) or ($error instanceof ProxyError and $error->permanent)){
 					break;
 				}
 			}
 		}
-		$this->stats['failed']++;
 		if($failure instanceof ConnectError or $failure instanceof TimeoutError or $cancellation?->isRequested() or cancellation()?->isRequested()){
 			throw $failure;
 		}

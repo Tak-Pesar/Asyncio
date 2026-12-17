@@ -167,5 +167,6 @@ A task is a function name , a static method ( `[Class::class,'method']` or `'Cla
 - No process groups or sessions , `tree : true` finds the descendants through `/proc` at the moment of the signal , so it needs Linux
 - Resource limits are soft limits set with `ext-posix` , a process may lower them further but a privileged one could raise them. The `memory` limit is the address space , which some runtimes reserve generously
 - Windows is supported by design ( sockets instead of pipes , `cmd /C` for `shell()` ) but has not been run in the tests
+- `Process::SIGUSR1` , `SIGUSR2` , `SIGCONT` and `SIGSTOP` carry the number of the platform , they differ between Linux , macOS and the BSDs
 - The child gets file descriptor 3 , a program that uses that descriptor itself conflicts with it
 - Workers are processes , not threads : arguments and results are copied , and a resource such as an open socket can not be passed

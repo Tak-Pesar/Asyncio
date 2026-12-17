@@ -361,6 +361,18 @@ test('dns : applies hosts , search domains , CNAME chains and address families',
 	file_put_contents($file,"# generated\nnameserver 192.0.2.53\nnameserver 2001:db8::53 ; second\nnameserver fe80::1%eth0\nsearch a.test b.test\noptions ndots:3 rotate timeout:1\n");
 	same(array('servers'=>array('192.0.2.53','2001:db8::53'),'search'=>array('a.test','b.test'),'ndots'=>3,'rotate'=>true),Resolver::system($file));
 	unlink($file);
+	$base = 'HKEY_LOCAL_MACHINE\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters';
+	$value = static fn(string $name,string $data,string $type = 'REG_SZ') : string => '    '.$name.'    '.$type.'    '.$data."\r\n";
+	$dump = "\r\n".$base."\r\n".$value('DataBasePath','%SystemRoot%\\System32\\drivers\\etc','REG_EXPAND_SZ').$value('Domain',strval(null)).$value('NameServer',strval(null)).$value('DhcpNameServer','192.0.2.1 192.0.2.2').$value('DhcpDomain','lan.test').$value('Hostname','DESKTOP');
+	$dump .= "\r\n".$base.'\\Interfaces'."\r\n\r\n".$base.'\\Interfaces\\{11111111-aaaa}'."\r\n".$value('EnableDHCP','0x1','REG_DWORD').$value('DhcpNameServer','198.51.100.9').$value('LeaseTerminatesTime','0x'.dechex(1000),'REG_DWORD').$value('NameServer',strval(null));
+	$dump .= "\r\n".$base.'\\Interfaces\\{22222222-bbbb}'."\r\n".$value('NameServer','203.0.113.5,203.0.113.6').$value('DhcpNameServer','192.0.2.1').$value('LeaseTerminatesTime','0x'.dechex(5000),'REG_DWORD');
+	$dump .= "\r\n".$base.'\\Interfaces\\{22222222-bbbb}\\4d79576966'."\r\n".$value('DhcpNameServer','198.51.100.77');
+	$dump .= "\r\n".$base.'\\Winsock'."\r\n".$value('NameServer','198.51.100.88')."End of search: 12 match(es) found.\r\n";
+	same(array('servers'=>array('192.0.2.1','192.0.2.2','203.0.113.5','203.0.113.6'),'search'=>array('lan.test'),'ndots'=>1,'rotate'=>false),Resolver::registry($dump,2000));
+	$dump = "\r\n".$base."\r\n".$value('SearchList','corp.test,office.test').$value('NameServer',strval(null))."\r\n".$base.'\\Interfaces\\{11111111-aaaa}'."\r\n".$value('DhcpNameServer','198.51.100.9 not-an-ip').$value('LeaseTerminatesTime','0x'.dechex(1000),'REG_DWORD')."\r\n".$base.'\\Interfaces\\{33333333-cccc}'."\r\n".$value('DhcpNameServer','198.51.100.10\\0198.51.100.11','REG_MULTI_SZ').$value('LeaseTerminatesTime','0x'.dechex(5000),'REG_DWORD');
+	same(array('servers'=>array('198.51.100.10','198.51.100.11'),'search'=>array('corp.test','office.test'),'ndots'=>1,'rotate'=>false),Resolver::registry($dump,2000));
+	same(array('198.51.100.9','198.51.100.10','198.51.100.11'),Resolver::registry($dump,9000)['servers']);
+	same(array('servers'=>array(),'search'=>array(),'ndots'=>1,'rotate'=>false),Resolver::registry('ERROR: The system was unable to find the specified registry key or value.'));
 	throws(DnsError::class,fn() : array => $resolver->resolve(''),'empty');
 	same(array('127.0.0.1'),resolve('127.0.0.1'));
 	truthy(in_array('127.0.0.1',resolve('localhost'),true) or in_array('::1',resolve('localhost'),true));

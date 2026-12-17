@@ -197,7 +197,8 @@ $secure = new Connector(proxy : new Proxy('https','proxy.example.com',443,'user'
 - The deadline covers resolving , connecting , the proxies and the TLS handshake together
 - `noDelay` and `keepAlive` are on by default , `bindTo` picks the local address , `family` forces `AF_INET` or `AF_INET6`
 - A failure throws `Socket\ConnectError` with the reason of the last attempt , a deadline throws `TimeoutError`
-- An HTTP proxy that answers `CONNECT` with `301` , `302` , `303` , `305` , `307` or `308` and a `Location` of another proxy is followed up to `maxRedirects` times ( `5` , `0` turns it off )
+- An HTTP proxy that answers `CONNECT` with `301` , `302` , `303` , `305` , `307` or `308` is asked once more on a new connection as `CONNECT host:port HTTP/1.0` without the `Host` header , the form that worked is remembered for that proxy
+- When both forms are redirected and the `Location` is another proxy it is followed up to `maxRedirects` times ( `5` , `0` turns it off )
 
 | Proxy scheme | Behaviour |
 |------------|------------|
@@ -237,6 +238,8 @@ A proxy that answers with a refusal throws `Socket\ProxyError` , it extends `Con
 - The user and the password go along only when the redirect stays on the same host or carries its own , SOCKS has no redirect in its protocol
 - A redirect from a public proxy into a private , loopback or link local address is never followed , that is what a filter on the way to the proxy answers with when it replaces the proxy's reply by its block page , the error names the address and is `permanent`
 - A plain `http://` or `socks` proxy sends the target address unencrypted , anything between you and the proxy can read it and answer instead , an `https://` or `+tls` proxy hides it
+- Such a filter usually matches the `Host` header of the tunnel request , that is why a redirected request is sent again without it , when the second answer is from the proxy itself like `407` or `502` that one is the error
+- `new Proxy('http','10.0.0.1',8080,bare : true)` sends the short form from the first request , `$proxy->bare` tells which form a proxy uses
 
 ```php
 use Tak\Asyncio\Socket\ProxyError;

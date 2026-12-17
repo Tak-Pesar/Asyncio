@@ -489,8 +489,8 @@ function socksProxy(? array $credentials,array & $log) : int {
 	return serve(socksHandler($credentials,$log));
 }
 
-function httpHandler(? string $authorization,array & $log,string $established = "HTTP/1.1 200 Connection established\r\n\r\n") : \Closure {
-	return function(StreamSocket $client) use($authorization,& $log,$established) : void {
+function httpHandler(? string $authorization,array & $log,string $established = "HTTP/1.1 200 Connection established\r\n\r\n",? string $blocked = null) : \Closure {
+	return function(StreamSocket $client) use($authorization,& $log,$established,$blocked) : void {
 		$header = strval(null);
 		while(str_ends_with($header,"\r\n\r\n") === false){
 			$byte = readAll($client,1,5);
@@ -499,7 +499,12 @@ function httpHandler(? string $authorization,array & $log,string $established = 
 			}
 			$header .= $byte;
 		}
-		preg_match('~^CONNECT (\S+):(\d+) HTTP/1\.1~',$header,$match);
+		if(is_null($blocked) === false and str_contains($header,'Host: '.$blocked)){
+			$log []= 'filter';
+			$client->write('HTTP/1.1 302 found'."\r\n".'Location: http://10.10.34.35:80'."\r\n".'Connection: close'."\r\n\r\n");
+			return;
+		}
+		preg_match('~^CONNECT (\S+):(\d+) HTTP/1\.[01]~',$header,$match);
 		$host = trim($match[1],'[]');
 		$log []= 'http '.$match[1].chr(58).$match[2];
 		if(is_null($authorization) === false and str_contains($header,'Proxy-Authorization: Basic '.base64_encode($authorization)) === false){
@@ -516,8 +521,8 @@ function httpHandler(? string $authorization,array & $log,string $established = 
 	};
 }
 
-function httpProxy(? string $authorization,array & $log,string $established = "HTTP/1.1 200 Connection established\r\n\r\n") : int {
-	return serve(httpHandler($authorization,$log,$established));
+function httpProxy(? string $authorization,array & $log,string $established = "HTTP/1.1 200 Connection established\r\n\r\n",? string $blocked = null) : int {
+	return serve(httpHandler($authorization,$log,$established,$blocked));
 }
 
 function tunnel(StreamSocket $client,StreamSocket $upstream) : void {
@@ -764,7 +769,7 @@ test('proxy : follows the redirect of an HTTP proxy to another proxy and stops a
 	$open = socksProxy(null,$log);
 	$first = redirector('http://127.0.0.1:'.$http.'/',$log);
 	same('greeting:PING',exchange(new Connector(local(),5,'http://127.0.0.1:'.$first),$echo));
-	same(array('redirect 127.0.0.1:'.$echo,'http 127.0.0.1:'.$echo),$log);
+	same(array('redirect 127.0.0.1:'.$echo,'redirect 127.0.0.1:'.$echo,'http 127.0.0.1:'.$echo),$log);
 	foreach(array(301,303,305,307,308) as $status){
 		same('greeting:PING',exchange(new Connector(local(),5,'http://127.0.0.1:'.redirector('HTTP://127.0.0.1:'.$http,$log,$status)),$echo));
 	}
@@ -773,7 +778,7 @@ test('proxy : follows the redirect of an HTTP proxy to another proxy and stops a
 	$log = array();
 	$guarded = redirector('http://127.0.0.1:'.$basic,$log);
 	same('greeting:PING',exchange(new Connector(local(),5,'http://user:secret@127.0.0.1:'.$guarded),$echo));
-	same(array('redirect 127.0.0.1:'.$echo.' with credentials','http 127.0.0.1:'.$echo),$log);
+	same(array('redirect 127.0.0.1:'.$echo.' with credentials','redirect 127.0.0.1:'.$echo.' with credentials','http 127.0.0.1:'.$echo),$log);
 	$error = throws(ProxyError::class,fn() : string => exchange(new Connector(local(),5,'http://user:secret@localhost:'.$guarded),$echo),'requires authentication');
 	same(array(true,407),array($error->permanent,$error->status));
 	truthy(str_contains($error->getMessage(),'The proxy http://localhost:'.$guarded.' redirected to http://127.0.0.1:'.$basic));
@@ -781,11 +786,11 @@ test('proxy : follows the redirect of an HTTP proxy to another proxy and stops a
 	same('greeting:PING',exchange(new Connector(local(),5,'http://localhost:'.redirector('http://user:secret@127.0.0.1:'.$basic,$log)),$echo));
 	$log = array();
 	same('greeting:PING',exchange(new Connector(local(),5,array('socks5://127.0.0.1:'.$open,'http://127.0.0.1:'.$first)),$echo));
-	same(array('socks5 127.0.0.1:'.$first,'redirect 127.0.0.1:'.$echo,'socks5 127.0.0.1:'.$http,'http 127.0.0.1:'.$echo),$log);
+	same(array('socks5 127.0.0.1:'.$first,'redirect 127.0.0.1:'.$echo,'socks5 127.0.0.1:'.$first,'redirect 127.0.0.1:'.$echo,'socks5 127.0.0.1:'.$http,'http 127.0.0.1:'.$echo),$log);
 	$log = array();
 	$error = throws(ProxyError::class,fn() : string => exchange(new Connector(local(),5,'http://127.0.0.1:'.$first,maxRedirects : 0),$echo),'status 302 Found , it redirects to http://127.0.0.1:'.$http.'/');
 	same(array(true,302,'http://127.0.0.1:'.$http.'/'),array($error->permanent,$error->status,$error->location));
-	same(1,count($log));
+	same(2,count($log));
 	$relative = redirector('/login?next=1',$log);
 	$error = throws(ProxyError::class,fn() : string => exchange(new Connector(local(),5,'http://127.0.0.1:'.$relative),$echo),'it redirects to /login?next=1');
 	same(302,$error->status);
@@ -798,7 +803,7 @@ test('proxy : follows the redirect of an HTTP proxy to another proxy and stops a
 		$client->read(null,1);
 	});
 	throws(ProxyError::class,fn() : string => exchange(new Connector(local(),5,'http://127.0.0.1:'.$self),$echo),'it redirects to');
-	same(1,count($log));
+	same(2,count($log));
 	$log = array();
 	$ping = 0;
 	$pong = redirector('http://localhost:'.$ping,$log);
@@ -806,7 +811,7 @@ test('proxy : follows the redirect of an HTTP proxy to another proxy and stops a
 	$loop = redirector('http://localhost:'.$ping,$log);
 	$log = array();
 	throws(ProxyError::class,fn() : string => exchange(new Connector(local(),5,'http://127.0.0.1:'.$loop,maxRedirects : 3),$echo),'redirected to');
-	truthy(count($log) <= 4,'The redirects were followed '.count($log).' times');
+	truthy(count($log) <= 8,'The redirects were followed '.count($log).' times');
 	$proxy = Proxy::parse('http://user:secret@proxy.test:8080');
 	$fields = static fn(? Proxy $proxy) : ? array => is_null($proxy) ? null : array(strval($proxy),$proxy->username,$proxy->password);
 	same(array('http://other.test:80',null,null),$fields($proxy->redirect('http://other.test/portal')));
@@ -832,6 +837,69 @@ test('proxy : follows the redirect of an HTTP proxy to another proxy and stops a
 	});
 	$error = throws(ProxyError::class,fn() : string => exchange(new Connector(local(),5,'http://other.test:'.$filtered),$echo),'it redirects to the private address http://10.10.34.35:80 which is not followed');
 	same(array(true,302,'http://10.10.34.35:80'),array($error->permanent,$error->status,$error->location));
+});
+
+test('proxy : asks an HTTP proxy again without the Host header when a filter answers in its place',function() : void {
+	$log = array();
+	$echo = greeter();
+	$free = greeter();
+	$open = socksProxy(null,$log);
+	$filtered = httpProxy('user:secret',$log,blocked : '127.0.0.1:'.$echo);
+	same(false,Proxy::parse('http://other.test:'.$filtered)->bare);
+	same('greeting:PING',exchange(new Connector(local(),5,'http://user:secret@other.test:'.$filtered,maxRedirects : 0),$echo));
+	same(array('filter','http 127.0.0.1:'.$echo),$log);
+	same(true,Proxy::parse('http://other.test:'.$filtered)->bare);
+	same(null,Proxy::parse('http://other.test:'.$filtered)->bare());
+	$log = array();
+	$connector = new Connector(local(),5,'http://user:secret@other.test:'.$filtered);
+	same('greeting:PING',exchange($connector,$echo));
+	same('greeting:PING',exchange($connector,$free));
+	same(array('http 127.0.0.1:'.$echo,'http 127.0.0.1:'.$free),$log);
+	same(array(2,2,0),array_values($connector->getStats()));
+	$log = array();
+	$filtered = httpProxy('user:secret',$log,blocked : '127.0.0.1:'.$echo);
+	same('greeting:PING',exchange(new Connector(local(),5,'http://user:secret@other.test:'.$filtered),$free));
+	same(false,Proxy::parse('http://other.test:'.$filtered)->bare);
+	$error = throws(ProxyError::class,fn() : string => exchange(new Connector(local(),5,'http://user:wrong@other.test:'.$filtered),$echo),'it rejected the credentials');
+	same(array(true,407),array($error->permanent,$error->status));
+	$error = throws(ProxyError::class,fn() : string => exchange(new Connector(local(),5,'http://other.test:'.$filtered),$echo),'The proxy requires authentication');
+	same(407,$error->status);
+	same(false,Proxy::parse('http://other.test:'.$filtered)->bare);
+	$log = array();
+	same('greeting:PING',exchange(new Connector(local(),5,array('socks5://127.0.0.1:'.$open,'http://user:secret@other.test:'.$filtered)),$echo));
+	same(array('socks5 127.0.0.1:'.$filtered,'filter','socks5 127.0.0.1:'.$filtered,'http 127.0.0.1:'.$echo),$log);
+	$log = array();
+	$filtered = httpProxy(null,$log,blocked : 'blocked.test:'.$echo);
+	$error = throws(ProxyError::class,fn() : string => exchange(new Connector(local(),5,'http://other.test:'.$filtered),$echo,'blocked.test'),'status 502 Bad Gateway');
+	same(array(false,502),array($error->permanent,$error->status));
+	same(array('filter','http blocked.test:'.$echo),$log);
+	$answers = static fn(string $with,string $without,array & $log) : int => serve(function(StreamSocket $client) use($with,$without,& $log) : void {
+		$header = strval(null);
+		while(str_ends_with($header,"\r\n\r\n") === false and ($byte = readAll($client,1,5)) !== strval(null)){
+			$header .= $byte;
+		}
+		$log []= str_contains($header,'Host: ') ? 'with' : 'without';
+		$client->write((str_contains($header,'Host: ') ? $with : $without)."\r\n\r\n");
+		$client->read(null,1);
+	});
+	$log = array();
+	$strict = $answers('HTTP/1.1 302 Found'."\r\n".'Location: http://10.10.34.35:80','HTTP/1.1 400 Bad Request',$log);
+	$error = throws(ProxyError::class,fn() : string => exchange(new Connector(local(),5,'http://other.test:'.$strict),$echo),'status 302 Found , it redirects to the private address http://10.10.34.35:80 which is not followed');
+	same(array(true,302,'http://10.10.34.35:80'),array($error->permanent,$error->status,$error->location));
+	same(array('with','without'),$log);
+	same(false,Proxy::parse('http://other.test:'.$strict)->bare);
+	$http = httpProxy(null,$log);
+	$log = array();
+	$moved = $answers('HTTP/1.1 302 Found'."\r\n".'Location: http://127.0.0.1:'.$http,'HTTP/1.1 400 Bad Request',$log);
+	same('greeting:PING',exchange(new Connector(local(),5,'http://127.0.0.1:'.$moved),$echo));
+	same(array('with','without','http 127.0.0.1:'.$echo),$log);
+	$log = array();
+	$closed = $answers('HTTP/1.1 302 Found'."\r\n".'Location: /blocked','HTTP/1.1 302 Found'."\r\n".'Location: /blocked',$log);
+	$error = throws(ProxyError::class,fn() : string => exchange(new Connector(local(),5,'http://other.test:'.$closed),$echo),'it redirects to /blocked');
+	same(array('with','without'),$log);
+	same(null,Proxy::parse('socks5://other.test:1080')->bare());
+	same(null,(new Proxy('http','other.test',8080,bare : true))->bare());
+	same(true,Proxy::parse('https://other.test')->bare()->secure);
 });
 
 test('connector : fails over between addresses , honours deadlines and reports errors',function() : void {

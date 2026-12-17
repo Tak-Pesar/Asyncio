@@ -60,6 +60,7 @@ final class Connector {
 		$addresses = array_slice($addresses,0,max(1,$this->maxAddresses));
 		$failure = null;
 		$moved = null;
+		$bare = null;
 		foreach($addresses as $index => $address){
 			$this->stats['attempts']++;
 			$socket = new StreamSocket(str_contains($address,chr(58)) ? AF_INET6 : AF_INET,SOCK_STREAM,SOL_TCP,$portable);
@@ -85,6 +86,8 @@ final class Connector {
 					} catch(ProxyError $error){
 						$hop = ($redirects > 0 and is_null($error->location) === false) ? $proxy->redirect($error->location) : null;
 						$moved = is_null($hop) ? null : array_replace($proxies,array($position=>$hop));
+						$hop = in_array($error->status,Proxy::REDIRECTS,true) ? $proxy->bare() : null;
+						$bare = is_null($hop) ? null : array_replace($proxies,array($position=>$hop));
 						throw $error;
 					}
 				}
@@ -95,6 +98,15 @@ final class Connector {
 			} catch(\Throwable $error){
 				$socket->close();
 				$failure = $error;
+				if(is_null($bare) === false){
+					try {
+						return $this->route($bare,$host,$port,$tls,$cancellation,$deadline,$remaining,0);
+					} catch(ConnectError $next){
+						if($next instanceof ProxyError and is_null($next->status) === false and in_array($next->status,array(400,505,...Proxy::REDIRECTS),true) === false){
+							throw $next;
+						}
+					}
+				}
 				if(is_null($moved) === false){
 					try {
 						return $this->route($moved,$host,$port,$tls,$cancellation,$deadline,$remaining,$redirects - 1);

@@ -189,6 +189,8 @@ $connector = new Connector(timeout : 10,proxy : 'socks5://user:secret@127.0.0.1:
 $socket = $connector->connect('example.org',443,new TlsContext);
 
 $chain = new Connector(proxy : ['http://10.0.0.1:8080','socks5h://10.0.0.2:1080']);
+
+$secure = new Connector(proxy : new Proxy('https','proxy.example.com',443,'user','secret',new TlsContext(caFile : '/etc/ssl/proxy-ca.pem')));
 ```
 
 - A host name is resolved with the `Dns\Resolver` , up to `maxAddresses` addresses are tried in order until one connects
@@ -200,11 +202,44 @@ $chain = new Connector(proxy : ['http://10.0.0.1:8080','socks5h://10.0.0.2:1080'
 |------------|------------|
 | `socks5://` | SOCKS5 with optional user and password , the name is resolved locally |
 | `socks5h://` | SOCKS5 , the proxy resolves the name |
-| `socks4://` , `socks4a://` | SOCKS4 and SOCKS4a |
+| `socks4://` | SOCKS4 with an optional user id , IPv4 targets only , the name is resolved locally |
+| `socks4a://` | SOCKS4a , the proxy resolves the name |
 | `http://` | HTTP `CONNECT` with optional basic authentication |
 | `https://` | The same over TLS to the proxy |
+| `socks5+tls://` , `socks5h+tls://` , `socks4+tls://` , `socks4a+tls://` | SOCKS inside TLS to the proxy , `socks5s://` and the like are the same |
 
 A list of proxies is a chain , the connection goes through them in order. UDP through SOCKS5 and `BIND` are not implemented
+
+`Proxy::parse()` reads what people usually paste
+
+| Form | Example |
+|------------|------------|
+| URI | `socks5://user:secret@proxy.example.com:1080` |
+| Encoded credentials | `http://us%40er:p%3Ass@10.0.0.1:8080` |
+| Without a port | `socks5h://proxy.example.com` uses 1080 , `http://` uses 8080 , `https://` uses 443 |
+| IPv6 | `socks5://[2001:db8::1]:1080` |
+| Colon separated | `10.0.0.1:1080:user:secret` with the scheme given as the third argument of `parse()` |
+
+- The host of a proxy may be a name , it is resolved like any other host
+- An `https://` or `+tls` proxy is verified like any TLS peer , pass a `TlsContext` to `Proxy` or to `Proxy::parse()` for a private CA or to turn the verification off
+- The credentials never show up in `strval($proxy)` or in the errors
+
+A proxy that answers with a refusal throws `Socket\ProxyError` , it extends `ConnectError`
+
+| Property | Meaning |
+|------------|------------|
+| `permanent` | `true` when trying again can not help , wrong credentials , an unsupported method or a server that speaks another protocol |
+| `status` | The code of the proxy when it sent one , the HTTP status , the SOCKS5 reply or the SOCKS4 reply |
+
+```php
+use Tak\Asyncio\Socket\ProxyError;
+
+try {
+	$socket = $connector->connect('example.org',443);
+} catch(ProxyError $error){
+	echo $error->permanent ? 'Check the proxy settings : ' : 'The proxy is having a bad moment : ',$error->getMessage(),PHP_EOL;
+}
+```
 
 * * *
 
@@ -288,7 +323,7 @@ $records = $private->secure('ietf.org',Record::A);
 ## ⚠️ Limits
 
 - TLS 1.0 and 1.1 are refused , `minVersion` only accepts `1.2` and `1.3`
-- `setupTls()` throws on a failed handshake where it used to return `false`
+- `setupTls()` throws on a failed handshake where it used to return `false` , its `timeout` is a deadline for the whole handshake on both drivers
 - No QUIC , no SCTP , no raw sockets
 - No UDP through proxies
 - DNSSEC denial of existence is not validated , DNS over QUIC is not implemented , zone transfers are not implemented

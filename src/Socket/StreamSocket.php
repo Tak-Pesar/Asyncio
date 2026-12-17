@@ -106,6 +106,7 @@ class StreamSocket {
 			$written = intval($result);
 		} else if($this->encrypted){
 			$stream = $this->getResource();
+			$deadline = $timeout > 0 ? microtime(true) + $timeout : null;
 			while($written < $total){
 				$result = @fwrite($stream,$written === 0 ? $data : substr($data,$written,1 << 18));
 				if($result === false){
@@ -114,7 +115,7 @@ class StreamSocket {
 					if(feof($stream)){
 						break;
 					}
-					$this->stall(false,$timeout,'Writing to socket timed out',$cancellation);
+					$this->stall(false,$this->remaining($deadline),'Writing to socket timed out',$cancellation);
 				} else {
 					$written += $result;
 				}
@@ -152,11 +153,12 @@ class StreamSocket {
 			}
 		} else if($this->encrypted){
 			$stream = $this->getResource();
+			$deadline = $timeout > 0 ? microtime(true) + $timeout : null;
 			while(($buffer = @fread($stream,$limit)) === strval(null)){
 				if(feof($stream)){
 					return false;
 				}
-				$this->stall(true,$timeout,'Reading from socket timed out',$cancellation);
+				$this->stall(true,$this->remaining($deadline),'Reading from socket timed out',$cancellation);
 			}
 			if(is_string($buffer) === false){
 				return false;
@@ -359,9 +361,10 @@ class StreamSocket {
 			$stream = $this->getResource();
 			@stream_context_set_options($stream,$context->toStreamContext($server));
 			$method = $context->getCryptoMethod($server);
+			$deadline = $timeout > 0 ? microtime(true) + $timeout : null;
 			error_clear_last();
 			while(($result = @stream_socket_enable_crypto($stream,true,$method)) === 0){
-				$this->stall(true,$timeout,'TLS handshake timed out',$cancellation,true);
+				$this->stall(true,$this->remaining($deadline,'TLS handshake timed out'),'TLS handshake timed out',$cancellation,true);
 				error_clear_last();
 			}
 			$this->encrypted = boolval($result);
@@ -478,6 +481,13 @@ class StreamSocket {
 		}
 		$this->activity = microtime(true);
 		return $result;
+	}
+	private function remaining(? float $deadline,string $message = 'Operation timed out') : float {
+		if(is_null($deadline)){
+			return -1;
+		}
+		$left = $deadline - microtime(true);
+		return $left > 0 ? $left : throw new TimeoutError($message);
 	}
 	private function stall(bool $readable,float $timeout,string $message,? Cancellation $cancellation,bool $handshake = false) : void {
 		$read = null;

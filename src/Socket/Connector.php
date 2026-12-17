@@ -48,7 +48,7 @@ final class Connector {
 		if(is_null($tls) === false and is_null($tls->peerName)){
 			$tls = $tls->withPeerName($host);
 		}
-		$portable = boolval(Loop::name() === 'Swoole' and ($tls?->requiresStream() or array_filter($this->proxies,static fn(Proxy $proxy) : bool => boolval($proxy->tls?->requiresStream()))));
+		$portable = boolval(Loop::name() === 'Swoole' and ($tls?->requiresStream() or array_filter($this->proxies,static fn(Proxy $proxy) : bool => boolval($proxy->context()?->requiresStream()))));
 		$addresses = array_slice($addresses,0,max(1,$this->maxAddresses));
 		$failure = null;
 		foreach($addresses as $index => $address){
@@ -69,7 +69,7 @@ final class Connector {
 					$next = $this->proxies[$position + 1] ?? null;
 					$target = is_null($next) ? array($host,$port) : array($next->host,$next->port);
 					if($proxy->needsRemoteDns() === false and filter_var($target[0],FILTER_VALIDATE_IP) === false){
-						$target[0] = current($resolver->resolve($target[0],AF_INET,$cancellation));
+						$target[0] = current($resolver->resolve($target[0],$proxy->scheme === 'socks4' ? AF_INET : $this->family,$cancellation));
 					}
 					$proxy->tunnel($socket,$target[0],$target[1],$remaining(),$cancellation);
 				}
@@ -81,7 +81,7 @@ final class Connector {
 			} catch(\Throwable $error){
 				$socket->close();
 				$failure = $error;
-				if($cancellation?->isRequested() or cancellation()?->isRequested() or (is_null($deadline) === false and microtime(true) >= $deadline)){
+				if($cancellation?->isRequested() or cancellation()?->isRequested() or (is_null($deadline) === false and microtime(true) >= $deadline) or ($error instanceof ProxyError and $error->permanent)){
 					break;
 				}
 			}

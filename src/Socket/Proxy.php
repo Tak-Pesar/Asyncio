@@ -17,14 +17,18 @@ final class Proxy {
 	public const array SOCKS5 = array(1=>'general failure',2=>'connection not allowed by the ruleset',3=>'network unreachable',4=>'host unreachable',5=>'connection refused',6=>'TTL expired',7=>'command not supported',8=>'address type not supported');
 	public const array SOCKS4 = array(0x5b=>'request rejected or failed',0x5c=>'the proxy could not reach identd on the client',0x5d=>'identd reported a different user');
 
+	private static array $learned = array();
+
 	public readonly string $scheme;
 	public readonly bool $secure;
+	public readonly bool $bare;
 
-	public function __construct(string $scheme,public readonly string $host,public readonly int $port,#[\SensitiveParameter] public readonly ? string $username = null,#[\SensitiveParameter] public readonly ? string $password = null,public readonly ? TlsContext $tls = null){
+	public function __construct(string $scheme,public readonly string $host,public readonly int $port,#[\SensitiveParameter] public readonly ? string $username = null,#[\SensitiveParameter] public readonly ? string $password = null,public readonly ? TlsContext $tls = null,? bool $bare = null){
 		list($this->scheme,$this->secure) = self::scheme($scheme);
 		if($host === strval(null) or $port < 1 or $port > 65535){
 			throw new \InvalidArgumentException('Invalid proxy address !');
 		}
+		$this->bare = $bare ?? isset(self::$learned[strval($this)]);
 	}
 	public static function scheme(string $scheme) : array {
 		$name = str_replace(chr(45),chr(43),strtolower(trim($scheme)));
@@ -153,7 +157,7 @@ final class Proxy {
 	}
 	private function http(StreamSocket $socket,string $host,int $port,float $timeout,? Cancellation $cancellation) : void {
 		$authority = (str_contains($host,chr(58)) ? chr(91).$host.chr(93) : $host).chr(58).$port;
-		$request = 'CONNECT '.$authority.' HTTP/1.1'."\r\n".'Host: '.$authority."\r\n";
+		$request = $this->bare ? 'CONNECT '.$authority.' HTTP/1.0'."\r\n" : 'CONNECT '.$authority.' HTTP/1.1'."\r\n".'Host: '.$authority."\r\n";
 		if(is_null($this->username) === false){
 			$request .= 'Proxy-Authorization: Basic '.base64_encode($this->username.chr(58).strval($this->password))."\r\n";
 		}
@@ -176,8 +180,21 @@ final class Proxy {
 			throw new ProxyError(is_null($this->username) ? 'The proxy requires authentication' : 'The proxy requires authentication , it rejected the credentials',true,$status);
 		} else if($status < 200 or $status > 299){
 			$location = (in_array($status,self::REDIRECTS,true) and preg_match('~^Location[ \t]*:[ \t]*([^\r\n]*)~mi',$header,$match) === 1) ? trim($match[1]) : strval(null);
-			throw new ProxyError('The proxy refused the tunnel with the status '.$status.($reason === strval(null) ? strval(null) : chr(32).$reason).($location === strval(null) ? strval(null) : ' , it redirects to '.$location),in_array($status,array(400,403,405,501,505),true),$status,null,$location === strval(null) ? null : $location);
+			$note = match(true){
+				$location === strval(null) => strval(null),
+				self::local(trim(strval(parse_url($location,PHP_URL_HOST)),'[]')) and self::local($this->host) === false => ' , it redirects to the private address '.$location.' which is not followed',
+				default => ' , it redirects to '.$location
+			};
+			throw new ProxyError('The proxy refused the tunnel with the status '.$status.($reason === strval(null) ? strval(null) : chr(32).$reason).$note,in_array($status,array(400,403,405,501,505,...self::REDIRECTS),true),$status,null,$location === strval(null) ? null : $location);
+		} else if($this->bare){
+			self::$learned[strval($this)] = true;
 		}
+	}
+	public function bare() : ? self {
+		return (in_array($this->scheme,array('http','https'),true) and $this->bare === false) ? new self($this->scheme,$this->host,$this->port,$this->username,$this->password,$this->tls,true) : null;
+	}
+	private static function local(string $host) : bool {
+		return boolval(strcasecmp($host,'localhost') === 0 or (filter_var($host,FILTER_VALIDATE_IP) !== false and filter_var($host,FILTER_VALIDATE_IP,FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) === false));
 	}
 	public function redirect(string $location) : ? self {
 		$parts = parse_url(trim($location));
@@ -188,7 +205,7 @@ final class Proxy {
 		$host = trim($parts['host'],'[]');
 		$port = intval($parts['port'] ?? ($scheme === 'https' ? 443 : 80));
 		$same = boolval(strcasecmp($host,$this->host) === 0);
-		if($port < 1 or $port > 65535 or ($same and $port === $this->port and $scheme === $this->scheme)){
+		if($port < 1 or $port > 65535 or ($same and $port === $this->port and $scheme === $this->scheme) or (self::local($host) and self::local($this->host) === false)){
 			return null;
 		}
 		list($username,$password) = match(true){

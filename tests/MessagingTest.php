@@ -626,10 +626,10 @@ test('mqtt : reconnects , resubscribes , retransmits and watches the keep alive'
 		truthy(client(Mqtt::class,'mqtt://bob:builder@127.0.0.1:'.$broker->getPort(),version : $version)->connect()->isConnected());
 		$gone = client(Mqtt::class,$dsn,version : $version,user : 'bob',password : 'builder',maxReconnects : 2);
 		$watch = $gone->subscribe('anything');
-		$pending = async(static fn() : ? Message => $watch->receive(5));
+		$pending = async(static fn() : ? Message => $watch->receive(5 + 3 * Suite::REFUSAL));
 		$port = $broker->getPort();
 		$broker->close();
-		eventually(static fn() : bool => $gone->isClosed(),5);
+		eventually(static fn() : bool => $gone->isClosed(),5 + 3 * Suite::REFUSAL);
 		throws(MessagingError::class,static fn() : ? Message => $pending->await(),'could not be restored');
 	}
 });

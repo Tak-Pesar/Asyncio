@@ -429,7 +429,7 @@ function signer(string $zone,int $algorithm,int $flags = 257) : array {
 		$public = sodium_crypto_sign_publickey($pair);
 		$sign = static fn(string $data) : string => sodium_crypto_sign_detached($data,sodium_crypto_sign_secretkey($pair));
 	} else if($algorithm === 13){
-		$key = openssl_pkey_new(array('private_key_type'=>OPENSSL_KEYTYPE_EC,'curve_name'=>'prime256v1'));
+		$key = openssl_pkey_new(array('private_key_type'=>OPENSSL_KEYTYPE_EC,'curve_name'=>'prime256v1','config'=>certificates()['config']));
 		$details = openssl_pkey_get_details($key)['ec'];
 		$public = str_pad($details['x'],32,chr(0),STR_PAD_LEFT).str_pad($details['y'],32,chr(0),STR_PAD_LEFT);
 		$sign = static function(string $data) use($key) : string {
@@ -444,7 +444,7 @@ function signer(string $zone,int $algorithm,int $flags = 257) : array {
 			return implode($parts);
 		};
 	} else {
-		$key = openssl_pkey_new(array('private_key_type'=>OPENSSL_KEYTYPE_RSA,'private_key_bits'=>2048));
+		$key = openssl_pkey_new(array('private_key_type'=>OPENSSL_KEYTYPE_RSA,'private_key_bits'=>2048,'config'=>certificates()['config']));
 		$details = openssl_pkey_get_details($key)['rsa'];
 		$public = chr(strlen($details['e'])).$details['e'].$details['n'];
 		$sign = static function(string $data) use($key,$algorithm) : string {

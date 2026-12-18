@@ -177,6 +177,22 @@ final class Connection {
 			}
 		}
 	}
+	public function linger(float $timeout = 2) : void {
+		if($this->closed === false){
+			$this->closed = true;
+			try {
+				$deadline = microtime(true) + $timeout;
+				$this->socket->shutdown(1);
+				while(($left = $deadline - microtime(true)) > 0 and is_string($this->socket->read(null,$left))){
+				}
+			} catch(\Throwable){
+			}
+			try {
+				$this->socket->close();
+			} catch(\Throwable){
+			}
+		}
+	}
 	private function closed() : ClosedError {
 		if($this->failure instanceof ClosedError){
 			return $this->failure;

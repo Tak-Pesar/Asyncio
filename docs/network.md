@@ -172,6 +172,7 @@ $some = $connection->chunk(65536);
 - `write()` keeps concurrent writers apart , two tasks never interleave their data
 - `limit` bounds the buffer , `timeout` is the default for every call
 - `fail($error)` closes the connection and makes every waiting and later call throw that error
+- `linger($timeout)` closes after an answer the peer may not have read yet : it ends the writing side , keeps taking what the peer still sends until the peer closes or `$timeout` seconds pass ( `2` ) and closes then. A plain `close()` while the peer is still sending resets the connection , and on Windows a reset throws away the answer the peer has not read
 
 * * *
 
@@ -196,7 +197,8 @@ $secure = new Connector(proxy : new Proxy('https','proxy.example.com',443,'user'
 - A host name is resolved with the `Dns\Resolver` , up to `maxAddresses` addresses are tried in order until one connects
 - The deadline covers resolving , connecting , the proxies and the TLS handshake together
 - `noDelay` and `keepAlive` are on by default , `bindTo` picks the local address , `family` forces `AF_INET` or `AF_INET6`
-- A failure throws `Socket\ConnectError` with the reason of the last attempt , a deadline throws `TimeoutError`
+- A failure throws `Socket\ConnectError` with the reason of the last attempt , a deadline throws `TimeoutError` that names the address it was connecting to
+- On Windows a closed port is reported only after about 2 seconds , with a shorter timeout the same port gives a `TimeoutError`
 - An HTTP proxy that answers `CONNECT` with `301` , `302` , `303` , `305` , `307` or `308` is asked once more on a new connection as `CONNECT host:port HTTP/1.0` without the `Host` header , the form that worked is remembered for that proxy
 - When both forms are redirected and the `Location` is another proxy it is followed up to `maxRedirects` times ( `5` , `0` turns it off )
 
@@ -302,7 +304,7 @@ $private = new Resolver(['tls://1.1.1.1','https://dns.google/dns-query'],timeout
 $records = $private->secure('ietf.org',Record::A);
 ```
 
-- Servers come from `/etc/resolv.conf` ( `$PREFIX/etc/resolv.conf` on Termux ) , on Windows from the `Tcpip` registry key read once with `reg query` , with `1.1.1.1` and `8.8.8.8` as the fallback , or from the constructor as `udp://` , `tcp://` , `tls://` and `https://` addresses
+- Servers come from `/etc/resolv.conf` ( `$PREFIX/etc/resolv.conf` on Termux ) , on Windows from the `Tcpip` registry key read with `reg query` and kept for a minute , with `1.1.1.1` and `8.8.8.8` as the fallback , or from the constructor as `udp://` , `tcp://` , `tls://` and `https://` addresses
 - `/etc/hosts` , search domains , `ndots` and `rotate` are honoured
 - A truncated UDP answer is asked again over TCP , EDNS is used with a payload of 1232 bytes
 - Answers are cached by their TTL up to `cacheSize` entries , negative answers for `negativeTtl` seconds , concurrent questions for the same name share one request

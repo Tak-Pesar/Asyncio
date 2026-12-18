@@ -211,6 +211,8 @@ Loop::run();
 
 `on()` listens to `request` , `response` , `error` , `connect` and `disconnect`. `close($grace)` stops accepting , sends `GOAWAY` on HTTP/2 , lets running requests finish for `$grace` seconds and then cancels them
 
+An HTTP/1.1 connection that is closed after an answer , an error like `400` or `413` or `connection: close` , lingers for up to 2 seconds : the server stops writing and keeps taking what the client still sends , so the client can read the answer even when it was in the middle of its upload. A WebSocket that is closed for a protocol error does the same after its close frame
+
 ### Routing and middleware
 
 - Patterns : `/users/{id}` , `/users/{id:\d+}` with a regular expression , `/files/{path*}` for the rest of the path

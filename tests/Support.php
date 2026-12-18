@@ -39,6 +39,9 @@ abstract class Suite {
 		'kafka'=>'kafka://127.0.0.1:9092'
 	);
 
+	public const bool WINDOWS = PHP_OS_FAMILY === 'Windows';
+	public const float REFUSAL = self::WINDOWS ? 4.0 : 0.0;
+
 	static public array $tests = array();
 	static public array $origins = array();
 	static public int $assertions = 0;
@@ -224,7 +227,8 @@ function certificates() : array {
 		'other_cert'=>$other['cert'],'other_key'=>$other['key'],
 		'client_cert'=>$client['cert'],'client_key'=>$client['key'],
 		'stranger_cert'=>$stranger['cert'],'stranger_key'=>$stranger['key'],
-		'fingerprint'=>openssl_x509_fingerprint($server['certificate'],'sha256')
+		'fingerprint'=>openssl_x509_fingerprint($server['certificate'],'sha256'),
+		'config'=>$config
 	);
 }
 

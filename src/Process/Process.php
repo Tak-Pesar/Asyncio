@@ -76,7 +76,7 @@ final class Process {
 		}
 		$cancellation?->throwIfCancelled();
 		$windows = DIRECTORY_SEPARATOR === chr(92);
-		$sockets ??= ($windows or Loop::name() === 'Swoole');
+		$sockets = ($windows or ($sockets ?? Loop::name() === 'Swoole'));
 		$null = $windows ? 'NUL' : '/dev/null';
 		$pipe = static fn(string $mode) : array => $sockets ? array('socket') : array('pipe',$mode);
 		$spec = array();

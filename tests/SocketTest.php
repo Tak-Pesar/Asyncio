@@ -107,7 +107,7 @@ test('socket : echoes large payloads over TCP with partial reads and writes',fun
 	truthy($socket->checkLiveness() and $socket->isClosed() === false);
 	$socket->close();
 	truthy($socket->isClosed() and $socket->read() === false and $socket->write('x') === false);
-	truthy(connect('127.0.0.1',1,1) === false);
+	truthy(connect('127.0.0.1',1,1 + Suite::REFUSAL) === false);
 	throws(\InvalidArgumentException::class,fn() : bool => (new StreamSocket)->connect('not an ip',80));
 });
 
@@ -243,9 +243,9 @@ test('socket : server limits connections , counts them and drains on a graceful 
 	same(array(8,3),array($server->getStats()['accepted'],$peak));
 	$slow = connect('127.0.0.1',$port,2);
 	eventually(fn() : bool => $server->getConnectionCount() === 1);
-	$closer = async(fn() : null => $server->close(2));
+	$closer = async(fn() : null => $server->close(2 + Suite::REFUSAL));
 	delay(0.02);
-	truthy($closer->isComplete() === false and connect('127.0.0.1',$port,0.5) === false);
+	truthy($closer->isComplete() === false and connect('127.0.0.1',$port,0.5 + Suite::REFUSAL) === false);
 	$slow->write('ok');
 	same('ok',readAll($slow,2));
 	$closer->await();
@@ -315,6 +315,31 @@ test('socket : buffered connection frames lines and blocks , keeps writers apart
 	throws(TimeoutError::class,fn() : string => $connection->read(1));
 	truthy($connection->isAlive() and $connection->getStats()['buffered'] === 0);
 	$connection->close();
+	$lingered = array();
+	$port = serve(function(StreamSocket $client) use(& $lingered) : void {
+		$connection = new Connection($client,5);
+		$connection->read(4);
+		$connection->write('too large');
+		$started = microtime(true);
+		$connection->linger(1);
+		$lingered []= array($connection->isClosed(),microtime(true) - $started);
+	});
+	$socket = connect('127.0.0.1',$port,5);
+	same(4 << 20,$socket->write(random_bytes(4 << 20),10),'The rest of an upload is still taken after the answer');
+	same('too large',readAll($socket,20,5));
+	$socket->close();
+	eventually(function() use(& $lingered) : bool {
+		return count($lingered) === 1;
+	});
+	truthy($lingered[0][0] and $lingered[0][1] < 0.9,'The connection lingered for '.round($lingered[0][1],3).' seconds after the peer closed');
+	$socket = connect('127.0.0.1',$port,5);
+	$socket->write('held');
+	same('too large',readAll($socket,20,5));
+	eventually(function() use(& $lingered) : bool {
+		return count($lingered) === 2;
+	},3);
+	truthy($lingered[1][1] >= 0.9 and $lingered[1][1] < 2,'A peer that stays is closed after the linger time , '.round($lingered[1][1],3).' seconds');
+	$socket->close();
 });
 
 test('tls : verifies certificates and host names and reports the negotiated session',function() : void {
@@ -904,7 +929,7 @@ test('proxy : asks an HTTP proxy again without the Host header when a filter ans
 
 test('connector : fails over between addresses , honours deadlines and reports errors',function() : void {
 	$port = serve(fn(StreamSocket $client) : int | false => $client->write('up'));
-	$connector = new Connector(local(),2);
+	$connector = new Connector(local(),2 + 2 * Suite::REFUSAL);
 	$socket = $connector->connect('failover.test',$port);
 	same('up',readAll($socket,2));
 	$socket->close();
@@ -918,8 +943,9 @@ test('connector : fails over between addresses , honours deadlines and reports e
 	$task->cancel();
 	throws(\Throwable::class,fn() : mixed => $task->await());
 	$started = microtime(true);
-	throws(\Throwable::class,fn() : StreamSocket => (new Connector(local(),0.1))->connect('10.255.255.1',81));
+	$error = throws(\Throwable::class,fn() : StreamSocket => (new Connector(local(),0.1))->connect('10.255.255.1',81));
 	truthy(microtime(true) - $started < 1);
+	truthy($error instanceof TimeoutError === false or str_contains($error->getMessage(),'10.255.255.1:81'),$error->getMessage());
 	$bound = (new Connector(local(),2,bindTo : '127.0.0.1'))->connect('127.0.0.1',$port);
 	same('127.0.0.1',$bound->getSockName()['address']);
 	$bound->close();

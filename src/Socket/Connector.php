@@ -70,7 +70,12 @@ final class Connector {
 				}
 				$left = $remaining();
 				$share = $left > 0 ? max(0.05,$left / (count($addresses) - $index)) : -1;
-				if($socket->connect($address,$endpoint[1],$share,$cancellation) === false){
+				try {
+					$connected = $socket->connect($address,$endpoint[1],$share,$cancellation);
+				} catch(TimeoutError $error){
+					throw new TimeoutError('Connecting to '.$address.chr(58).$endpoint[1].' timed out',0,$error);
+				}
+				if($connected === false){
 					throw new ConnectError('Could not connect to '.$address.chr(58).$endpoint[1]);
 				}
 				$this->noDelay and $socket->setOption(TCP_NODELAY,1,SOL_TCP);

@@ -90,8 +90,8 @@ final class Resolver {
 		static $cached = array(0.0,null);
 		$config = array('servers'=>array(),'search'=>array(),'ndots'=>1,'rotate'=>false);
 		$fresh = is_null($dump);
-		if($fresh and $cached[false] > microtime(true)){
-			return $cached[true];
+		if($fresh and $cached[0] > microtime(true)){
+			return $cached[1];
 		}
 		$dump ??= function_exists('shell_exec') ? strval(@shell_exec('reg query "HKLM\\SYSTEM\\CurrentControlSet\\Services\\Tcpip\\Parameters" /s 2>NUL')) : strval(null);
 		$keys = array();

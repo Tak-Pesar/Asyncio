@@ -779,7 +779,7 @@ test('http : enforces size limits , timeouts and cancellation and rejects malfor
 	same(3,$server->getStats()['rejected']);
 	$started = microtime(true);
 	throws(TimeoutError::class,fn() : Response => httpClient(base : $base,timeout : 0.05)->get('/slow/90'),'timed out after 0.05 seconds');
-	truthy(microtime(true) - $started < 0.09);
+	truthy(microtime(true) - $started < (Suite::WINDOWS ? 0.2 : 0.09));
 	$deferred = new DeferredCancellation;
 	$pending = async(fn() : Response => $client->get('/slow/90',cancellation : $deferred));
 	delay(0.02);
@@ -850,7 +850,7 @@ test('http : a slow request never blocks the others on either protocol',function
 		same(3000000,strlen($client->get('/bytes/3000000')->read()));
 		same(200000,strlen($client->post('/echo',body : str_repeat('e',200000))->read()));
 		$client->get('/slow/100')->read();
-		truthy($ticks >= 12,'The loop ticked '.$ticks.' times while requests were running');
+		truthy($ticks >= (Suite::WINDOWS ? 4 : 12),'The loop ticked '.$ticks.' times while requests were running');
 		$ticker->await();
 	}
 });
@@ -1204,23 +1204,25 @@ test('http : interoperates with curl and node over HTTP/1.1 and HTTP/2',function
 	$secure = httpsServer(demo());
 	$plain = 'http://127.0.0.1:'.$server->getPort();
 	$tls = 'https://localhost:'.$secure->getPort();
+	$trust = array('--cacert',$files['ca'],...(Suite::WINDOWS ? array('--ssl-no-revoke') : array()));
 	if($curl !== strval(null)){
 		$features = $run(array($curl,'--version'))[0];
 		same(array('{"id":1,"query":{"a":"b"},"version":"1.1","client":"127.0.0.1"}',0),array_values(array_diff_key($run(array($curl,'-s','--http1.1',$plain.'/users/1?a=b')),array(1=>true))));
 		same('curl upload',$run(array($curl,'-s','--http1.1','-X','PUT','-H','Transfer-Encoding: chunked','-d','curl upload',$plain.'/echo'))[0]);
-		same('home',$run(array($curl,'-s','--http1.1','--cacert',$files['ca'],$tls.'/'))[0]);
+		list($output,$errors) = $run(array($curl,'-sS','--http1.1',...$trust,$tls.'/'));
+		same('home',$output,'curl over TLS '.$errors);
 		if(str_contains($features,'HTTP2')){
 			same('{"id":2,"query":[],"version":"2","client":"127.0.0.1"}',$run(array($curl,'-s','--http2-prior-knowledge',$plain.'/users/2'))[0]);
-			same('{"id":3,"query":[],"version":"2","client":"127.0.0.1"}',$run(array($curl,'-s','--http2','--cacert',$files['ca'],$tls.'/users/3'))[0]);
+			same('{"id":3,"query":[],"version":"2","client":"127.0.0.1"}',$run(array($curl,'-s','--http2',...$trust,$tls.'/users/3'))[0]);
 			$payload = tempnam(sys_get_temp_dir(),'curl');
 			file_put_contents($payload,$data = random_bytes(2500000));
 			list($output,$errors,$code) = $run(array($curl,'-s','--http2-prior-knowledge','--data-binary',chr(64).$payload,'-H','Content-Type: application/octet-stream',$plain.'/echo'));
 			unlink($payload);
 			same(array(0,md5($data)),array($code,md5($output)),'A large upload and download through curl over HTTP/2 '.$errors);
-			same(5000000,strlen($run(array($curl,'-s','--http2','--cacert',$files['ca'],$tls.'/bytes/5000000'))[0]));
+			same(5000000,strlen($run(array($curl,'-s','--http2',...$trust,$tls.'/bytes/5000000'))[0]));
 			list($output) = $run(array($curl,'-s','--http2-prior-knowledge','-Z',$plain.'/slow/100',$plain.'/slow/101',$plain.'/slow/102'));
 			truthy(str_contains($output,'slept 100') and str_contains($output,'slept 101') and str_contains($output,'slept 102'));
-			same('204',$run(array($curl,'-s','-o','/dev/null','-w','%{http_code}','--http2-prior-knowledge',$plain.'/empty'))[0]);
+			same('204',$run(array($curl,'-s','-o',Suite::WINDOWS ? 'NUL' : '/dev/null','-w','%{http_code}','--http2-prior-knowledge',$plain.'/empty'))[0]);
 		}
 	}
 	if($node !== strval(null)){

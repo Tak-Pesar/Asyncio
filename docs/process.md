@@ -156,6 +156,7 @@ A task is a function name , a static method ( `[Class::class,'method']` or `'Cla
 
 - On Revolt with a POSIX system the pipes of a process are watched by the loop directly
 - On Swoole and on Windows pipes can not be watched like that , so the child is connected through local TCP sockets instead. That is automatic , `sockets : true` forces it elsewhere
+- On Windows a pipe can not be read without blocking the whole loop , so `sockets : false` is ignored there
 - The exit of a process is noticed through a watch pipe on file descriptor 3 of the child , without polling and without `SIGCHLD`
 - The API and the tests in `tests/ProcessTest.php` are the same on both drivers
 
@@ -166,7 +167,8 @@ A task is a function name , a static method ( `[Class::class,'method']` or `'Cla
 - No pseudo terminal , a program that insists on a TTY does not get one
 - No process groups or sessions , `tree : true` finds the descendants through `/proc` at the moment of the signal , so it needs Linux
 - Resource limits are soft limits set with `ext-posix` , a process may lower them further but a privileged one could raise them. The `memory` limit is the address space , which some runtimes reserve generously
-- Windows is supported by design ( sockets instead of pipes , `cmd /C` for `shell()` ) but has not been run in the tests
+- Windows uses sockets instead of pipes and `cmd /C` for `shell()` , signals , resource limits and `tree` are not available there
+- On Windows the exit of a process is noticed by polling , at most 50 ms late
 - `Process::SIGUSR1` , `SIGUSR2` , `SIGCONT` and `SIGSTOP` carry the number of the platform , they differ between Linux , macOS and the BSDs
 - The child gets file descriptor 3 , a program that uses that descriptor itself conflicts with it
 - Workers are processes , not threads : arguments and results are copied , and a resource such as an open socket can not be passed

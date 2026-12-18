@@ -184,6 +184,7 @@ final class Server {
 				$this->stats['errors']++;
 				try {
 					Http1::respond($connection,new Request('GET','/'),$this->finalize(Response::text($this->exposeErrors ? $error->getMessage() : Response::REASONS[$status],$status)),false);
+					$connection->linger();
 				} catch(\Throwable){
 				}
 				return;
@@ -242,6 +243,7 @@ final class Server {
 			}
 			$this->record($request,$response,intval($sent),$started);
 			if($keep === false or $request->getBody()->discard(1 << 20) === false){
+				$connection->linger();
 				return;
 			}
 		}

@@ -134,7 +134,7 @@ test('stress : thousands of tasks and timers settle while the loop stays respons
 	delay(0.05);
 	Loop::cancel($repeat);
 	same($count - intdiv($count,2),$fired);
-	truthy($ticks >= 10,'The repeating timer fired '.$ticks.' times');
+	truthy($ticks >= (Suite::WINDOWS ? 2 : 10),'The repeating timer fired '.$ticks.' times');
 	$sleepers = array();
 	for($i = 0;$i < $count;$i++){
 		$sleepers []= spawn(static fn() : null => delay(60));

@@ -193,10 +193,10 @@ final class WebSocket implements \IteratorAggregate {
 			$this->connection->write($this->frame(0x8,pack('n',$code).$reason));
 		} catch(\Throwable){
 		}
-		$this->finish($code,$reason);
+		$this->finish($code,$reason,true);
 		return new HttpError('WebSocket protocol error , '.$reason,$code);
 	}
-	private function finish(int $code,string $reason) : void {
+	private function finish(int $code,string $reason,bool $linger = false) : void {
 		if($this->closed === false){
 			$this->closed = true;
 			if(is_null($this->code)){
@@ -207,7 +207,7 @@ final class WebSocket implements \IteratorAggregate {
 				$waiters->wakeAll(false);
 			}
 			$this->pings = array();
-			$this->connection->close();
+			$linger ? $this->connection->linger() : $this->connection->close();
 			if(is_null($this->release) === false){
 				$release = $this->release;
 				$this->release = null;

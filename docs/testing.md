@@ -91,6 +91,12 @@ php tests/run.php --exclude=curl,sqlite --repeat=5
 | `ASYNCIO_REVOLT` | The directory of a copy of `revolt/event-loop` when it is not in `vendor` |
 | `ASYNCIO_DRIVER` | Read by the library itself , `revolt` or `swoole` , see [Revolt and Swoole](../README.md#-revolt-and-swoole) |
 
+### Windows
+
+- A connection to a closed port is refused only after about 2 seconds there , the tests that wait for a refusal give it `Suite::REFUSAL` more seconds
+- Timers are as coarse as the system clock , about 15 ms , the tests that count ticks ask for fewer when `Suite::WINDOWS` is set
+- Signals and resource limits are not available there , their tests are skipped
+
 * * *
 
 ## 📴 Running offline

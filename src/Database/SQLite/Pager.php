@@ -278,9 +278,25 @@ final class Pager {
 		} finally {
 			fclose($handle);
 		}
-		@unlink($journal);
+		self::discard($journal);
 		$this->cache = array();
 		$this->counter = -1;
+	}
+	private static function retries() : int {
+		return PHP_OS_FAMILY === 'Windows' ? 10 : 0;
+	}
+	private static function discard(string $journal) : void {
+		for($attempt = 1;@unlink($journal) === false and $attempt <= self::retries();$attempt++){
+			delay(0.005 * $attempt);
+		}
+		clearstatcache(true,$journal);
+		if(is_file($journal)){
+			$handle = @fopen($journal,'cb');
+			if($handle === false or ftruncate($handle,0) === false){
+				throw new QueryError('disk I/O error',10);
+			}
+			fclose($handle);
+		}
 	}
 	private static function checksum(string $data,int $nonce) : int {
 		$sum = $nonce;
@@ -439,6 +455,10 @@ final class Pager {
 		}
 		$journal = $this->path.'-journal';
 		$handle = @fopen($journal,'wb');
+		for($attempt = 1;$handle === false and $attempt <= self::retries();$attempt++){
+			delay(0.005 * $attempt);
+			$handle = @fopen($journal,'wb');
+		}
 		if($handle === false){
 			throw new QueryError('unable to open the rollback journal',14);
 		}
@@ -472,7 +492,7 @@ final class Pager {
 		}
 		fflush($this->handle);
 		$this->synchronous and fsync($this->handle);
-		@unlink($journal);
+		self::discard($journal);
 		foreach($this->dirty as $number => $data){
 			$this->cache[$number] = $data;
 		}

@@ -47,6 +47,9 @@ function php(string $code,string ...$arguments) : array {
 }
 
 function alive(int $pid) : bool {
+	if(Suite::WINDOWS){
+		return str_contains(strval(shell_exec('tasklist /FI "PID eq '.$pid.'" /NH 2>NUL')),chr(32).$pid.chr(32));
+	}
 	$stat = @file_get_contents('/proc/'.$pid.'/stat');
 	if(is_string($stat)){
 		return str_contains(substr($stat,intval(strrpos($stat,chr(41)))),' Z ') === false;
@@ -144,7 +147,7 @@ test('process : streams stdin and stdout incrementally without blocking the loop
 	same(array(null,'closing',null),array($process->getStdout()->read(),$process->getStderr()->readAll(),$process->getStderr()->read()));
 	throws(ClosedError::class,fn() : int => $process->getStdin()->write('x'));
 	$stats = $process->getStats();
-	same(array(false,4,23,23,7),array($stats['running'],$stats['code'],$stats['stdin'],$stats['stdout'],$stats['stderr']));
+	same(array(false,4,19 + 4 * strlen(PHP_EOL),19 + 4 * strlen(PHP_EOL),7),array($stats['running'],$stats['code'],$stats['stdin'],$stats['stdout'],$stats['stderr']));
 	truthy($process->getDuration() > 0.2);
 	$stop();
 	$process = start(php('echo "head"; echo str_repeat("x",70000),"\nlast line"; usleep(50000); echo "tail";'));
@@ -369,6 +372,7 @@ test('workers : bound the queue , order tasks , recycle and stop idle workers an
 	$log = sys_get_temp_dir().DIRECTORY_SEPARATOR.'asyncio-order-'.getmypid().'-'.mt_rand();
 	$order = static function(WorkerPool $pool,array $priorities) use($log) : array {
 		@unlink($log);
+		$pool->run('strlen',array('warm'));
 		$futures = array($pool->submit('Tak\Asyncio\Tests\Tasks\record',array($log,'first',120)));
 		delay(0.05);
 		foreach($priorities as $label => $priority){

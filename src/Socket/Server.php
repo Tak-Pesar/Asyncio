@@ -4,8 +4,6 @@ declare(strict_types = 1);
 
 namespace Tak\Asyncio\Socket;
 
-use Tak\Asyncio\Loop;
-
 use Tak\Asyncio\Task;
 
 use Tak\Asyncio\TaskGroup;

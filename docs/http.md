@@ -260,6 +260,34 @@ $socket->close(1000,'done');
 - Text and binary messages , fragmentation in both directions , ping and pong , close codes and reasons , masking , UTF-8 validation and a size limit per message
 - `receive()` returns `null` when the peer closed , `getCloseCode()` and `getCloseReason()` say why
 - `ping()` returns the round trip time , it needs another task that is reading from the socket at that moment
+
+`Http\WebSocket` is the only WebSocket class of the library , the older `Socket\WebSocket` is merged into it
+
+```php
+use Tak\Asyncio\Http\WebSocket;
+
+use Tak\Asyncio\Socket\Server;
+
+use Tak\Asyncio\Socket\StreamSocket;
+
+$socket = WebSocket::connect('wss://example.org/stream',protocols : ['binary'],headers : ['origin'=>'https://example.org']);
+
+$socket->write($bytes);
+
+$chunk = $socket->read(4096,timeout : 5);
+
+Server::listen('0.0.0.0',9000)->serve(function(StreamSocket $client) : void {
+    $socket = WebSocket::accept($client,protocols : ['binary'],headers : ['x-served-by'=>'asyncio']);
+    while(is_string($chunk = $socket->read())){
+        $socket->write($chunk);
+    }
+});
+```
+
+- `WebSocket::connect()` is the short form of `$client->websocket()` , it uses the default client unless `client :` is given
+- `WebSocket::accept()` does the server handshake on a plain socket or `Connection` without the HTTP server , a refused handshake is answered with its status and thrown as `HttpError`
+- `read()` and `write()` use the socket like a stream : `write()` sends one binary message and returns its length , `read()` hands out the received messages piece by piece , up to `$length` bytes at a time , both return `false` when the socket is closed
+- Methods that the WebSocket does not have , like `getPeerName()` , go to the underlying `StreamSocket`
 - The client upgrades over HTTP/1.1 , also through proxies and TLS
 
 * * *

@@ -6,9 +6,13 @@ namespace Tak\Asyncio\Http;
 
 use Tak\Asyncio\Cancellation;
 
+use Tak\Asyncio\TimeoutCancellation;
+
 use Tak\Asyncio\Sync\Waiters;
 
 use Tak\Asyncio\Socket\Connection;
+
+use Tak\Asyncio\Socket\StreamSocket;
 
 use Tak\Asyncio\Errors\ClosedError;
 
@@ -20,15 +24,16 @@ final class WebSocket implements \IteratorAggregate {
 	private bool $binary = false;
 	private ? int $code = null;
 	private string $reason = '';
+	private string $buffer = '';
 	private array $pings = array();
 	private array $stats = array('messagesIn'=>0,'messagesOut'=>0,'bytesIn'=>0,'bytesOut'=>0);
 
 	public function __construct(private readonly Connection $connection,private readonly bool $client,public readonly ? string $protocol = null,private readonly int $maxMessageSize = 1 << 24,private ? \Closure $release = null){
 	}
-	public static function accept(string $key) : string {
+	private static function token(string $key) : string {
 		return base64_encode(sha1($key.self::GUID,true));
 	}
-	public static function upgrade(Request $request,callable $handler,array $protocols = array(),? array $origins = null,int $maxMessageSize = 1 << 24) : Response {
+	private static function negotiate(Request $request,array $protocols,? array $origins) : Response {
 		$headers = $request->getHeaders();
 		$key = strval($headers->first('sec-websocket-key'));
 		if($request->getMethod() !== 'GET' or $request->version === '1.0' or $headers->contains('upgrade','websocket') === false or $headers->contains('connection','upgrade') === false or strlen(strval(base64_decode($key,true))) !== 16){
@@ -40,17 +45,65 @@ final class WebSocket implements \IteratorAggregate {
 		}
 		$offered = $headers->tokens('sec-websocket-protocol');
 		$protocol = current(array_filter($protocols,static fn(string $name) : bool => in_array(strtolower($name),$offered,true))) ?: null;
-		$response = new Response(101,array('upgrade'=>'websocket','sec-websocket-accept'=>self::accept($key)));
+		$response = new Response(101,array('upgrade'=>'websocket','sec-websocket-accept'=>self::token($key)));
 		is_null($protocol) || $response->setHeader('sec-websocket-protocol',$protocol);
-		$response->upgrade = static function(Connection $connection) use($handler,$request,$protocol,$maxMessageSize) : void {
-			$connection->timeout = -1;
-			$socket = new self($connection,false,$protocol,$maxMessageSize);
-			try {
-				$handler($socket,$request);
-			} finally {
-				$socket->close();
-			}
-		};
+		return $response;
+	}
+	public static function connect(Uri | string $uri,array $protocols = array(),Headers | iterable $headers = array(),? Cancellation $cancellation = null,? float $timeout = null,int $maxMessageSize = 1 << 24,? Client $client = null) : self {
+		$uri = Uri::parse($uri);
+		$uri = $uri->with(scheme : array('ws'=>'http','wss'=>'https')[$uri->scheme] ?? $uri->scheme);
+		$key = base64_encode(random_bytes(16));
+		$headers = Headers::from($headers)->set('connection','Upgrade')->set('upgrade','websocket')->set('sec-websocket-version','13')->set('sec-websocket-key',$key);
+		empty($protocols) || $headers->set('sec-websocket-protocol',implode(', ',$protocols));
+		$response = ($client ?? client())->request('GET',$uri,$headers,cancellation : $cancellation,timeout : $timeout,redirects : 0,retries : 0,attributes : array('protocol'=>'http/1.1'));
+		$connection = $response->info['connection'] ?? null;
+		if($response->getStatus() !== 101 or is_null($connection) or strtolower(strval($response->getHeader('upgrade'))) !== 'websocket' or $response->getHeader('sec-websocket-accept') !== self::token($key)){
+			isset($response->info['release']) and call_user_func($response->info['release']);
+			$response->getBody()->close();
+			throw new HttpError('The server did not accept the WebSocket handshake , status '.$response->getStatus(),$response->getStatus(),null,false,$response);
+		}
+		$chosen = $response->getHeader('sec-websocket-protocol');
+		if(is_null($chosen) === false and in_array($chosen,$protocols,true) === false){
+			call_user_func($response->info['release']);
+			throw new HttpError('The server selected a WebSocket protocol that was not offered');
+		}
+		$connection->timeout = -1;
+		return new self($connection,true,$chosen,$maxMessageSize,$response->info['release']);
+	}
+	public static function accept(Connection | StreamSocket $connection,array $protocols = array(),? array $origins = null,int $maxMessageSize = 1 << 24,float $timeout = 10,Headers | iterable $headers = array()) : self {
+		$connection = $connection instanceof Connection ? $connection : new Connection($connection);
+		$request = new Request('GET','/');
+		try {
+			$request = Http1::request($connection,65536,$connection->getSocket()->isEncrypted(),null,new TimeoutCancellation($timeout)) ?? throw new ClosedError('The connection was closed before the WebSocket handshake');
+			$response = self::negotiate($request,$protocols,$origins);
+		} catch(HttpError $error){
+			$response = Response::text($error->getMessage(),$error->getStatus() >= 400 ? $error->getStatus() : 400);
+		}
+		if($response->getStatus() !== 101){
+			$reason = $response->read();
+			Http1::respond($connection,$request,$response->setBody($reason),false);
+			$connection->linger();
+			throw new HttpError('The WebSocket handshake was refused , '.$reason,$response->getStatus(),null,false,$response);
+		}
+		$response->getHeaders()->merge($headers);
+		Http1::respond($connection,$request,$response,false);
+		$connection->timeout = -1;
+		return new self($connection,false,$response->getHeader('sec-websocket-protocol'),$maxMessageSize);
+	}
+	public static function upgrade(Request $request,callable $handler,array $protocols = array(),? array $origins = null,int $maxMessageSize = 1 << 24) : Response {
+		$response = self::negotiate($request,$protocols,$origins);
+		if($response->getStatus() === 101){
+			$protocol = $response->getHeader('sec-websocket-protocol');
+			$response->upgrade = static function(Connection $connection) use($handler,$request,$protocol,$maxMessageSize) : void {
+				$connection->timeout = -1;
+				$socket = new self($connection,false,$protocol,$maxMessageSize);
+				try {
+					$handler($socket,$request);
+				} finally {
+					$socket->close();
+				}
+			};
+		}
 		return $response;
 	}
 	private function frame(int $opcode,string $payload,bool $final = true) : string {
@@ -70,7 +123,7 @@ final class WebSocket implements \IteratorAggregate {
 		}
 		return $head.$payload;
 	}
-	public function send(string $data,bool $binary = false,int $fragment = 0) : void {
+	public function send(string $data,bool $binary = false,int $fragment = 0,? float $timeout = null,? Cancellation $cancellation = null) : void {
 		if($this->closed or $this->closing){
 			throw new ClosedError('The WebSocket is closed');
 		}
@@ -82,10 +135,30 @@ final class WebSocket implements \IteratorAggregate {
 			foreach($parts as $index => $part){
 				$frames .= $this->frame($index === 0 ? ($binary ? 0x2 : 0x1) : 0x0,$part,$index === count($parts) - 1);
 			}
-			$this->connection->write($frames);
+			$this->connection->write($frames,$timeout,$cancellation);
 		} else {
-			$this->connection->write($this->frame($binary ? 0x2 : 0x1,$data));
+			$this->connection->write($this->frame($binary ? 0x2 : 0x1,$data),$timeout,$cancellation);
 		}
+	}
+	public function write(string $data,float $timeout = -1,bool $binary = true,? Cancellation $cancellation = null) : int | false {
+		try {
+			$this->send($data,$binary,0,$timeout,$cancellation);
+			return strlen($data);
+		} catch(ClosedError){
+			return false;
+		}
+	}
+	public function read(? int $length = null,float $timeout = -1,? Cancellation $cancellation = null) : string | false {
+		while($this->buffer === strval(null)){
+			$message = $this->receive($timeout,$cancellation);
+			if(is_null($message)){
+				return false;
+			}
+			$this->buffer = $message;
+		}
+		$data = is_null($length) ? $this->buffer : substr($this->buffer,0,max(1,$length));
+		$this->buffer = substr($this->buffer,strlen($data));
+		return $data;
 	}
 	public function sendJson(mixed $data) : void {
 		$this->send(json_encode($data,JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
@@ -251,8 +324,14 @@ final class WebSocket implements \IteratorAggregate {
 	public function getConnection() : Connection {
 		return $this->connection;
 	}
+	public function getSocket() : StreamSocket {
+		return $this->connection->getSocket();
+	}
 	public function getStats() : array {
 		return $this->stats;
+	}
+	public function __call(string $name,array $arguments) : mixed {
+		return call_user_func_array(array($this->connection->getSocket(),$name),$arguments);
 	}
 	public function __destruct(){
 		$this->finish(1006,strval(null));

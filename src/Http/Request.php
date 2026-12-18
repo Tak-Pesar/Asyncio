@@ -6,13 +6,10 @@ namespace Tak\Asyncio\Http;
 
 use Tak\Asyncio\Cancellation;
 
-final class Request {
+final class Request extends Message {
 	private Uri $uri;
-	private Headers $headers;
-	private Body $body;
 	private string $method;
 	private ? array $form = null;
-	public string $version = '1.1';
 	public array $attributes = array();
 	public array $parameters = array();
 	public array $client = array();
@@ -50,40 +47,9 @@ final class Request {
 		$query = $this->uri->getQuery();
 		return is_null($name) ? $query : ($query[$name] ?? $default);
 	}
-	public function getHeaders() : Headers {
-		return $this->headers;
-	}
-	public function getHeader(string $name,? string $default = null) : ? string {
-		return $this->headers->get($name,$default);
-	}
-	public function hasHeader(string $name) : bool {
-		return $this->headers->has($name);
-	}
-	public function setHeader(string $name,string | int | float | array $value) : self {
-		$this->headers->set($name,$value);
-		return $this;
-	}
-	public function addHeader(string $name,string | int | float $value) : self {
-		$this->headers->add($name,$value);
-		return $this;
-	}
-	public function removeHeader(string ...$names) : self {
-		$this->headers->remove(...$names);
-		return $this;
-	}
-	public function getBody() : Body {
-		return $this->body;
-	}
-	public function setBody(mixed $body) : self {
-		$this->body = Body::from($body);
+	public function setBody(mixed $body) : static {
 		$this->form = null;
-		return $this;
-	}
-	public function getVersion() : string {
-		return $this->version;
-	}
-	public function getContentType() : ? string {
-		return Headers::parameters(strval($this->headers->first('content-type')))[0] ?? null;
+		return parent::setBody($body);
 	}
 	public function getCookies() : array {
 		return Cookie::parseHeader(strval($this->headers->get('cookie')));

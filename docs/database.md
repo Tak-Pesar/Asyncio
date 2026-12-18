@@ -199,6 +199,7 @@ $total = $db->transaction(function(Transaction $transaction) : mixed {
 ```
 
 - `transaction()` commits when the callback returns and rolls back when it throws
+- `$transaction->run($callback)` does the same for a transaction that was started with `begin()`
 - A nested `begin()` is a savepoint
 - While a transaction is open , other fibers that use the same connection wait until it ends , they never slip in between its statements
 - A transaction that is dropped without `commit()` is rolled back

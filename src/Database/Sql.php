@@ -128,22 +128,7 @@ abstract class Sql implements Connection , Executor {
 		},$cancellation);
 	}
 	public function transaction(callable $callback,? string $isolation = null,? Cancellation $cancellation = null) : mixed {
-		$transaction = $this->begin($isolation,$cancellation);
-		try {
-			$result = $callback($transaction);
-			if($transaction->isActive()){
-				$transaction->commit();
-			}
-			return $result;
-		} catch(\Throwable $error){
-			if($transaction->isActive()){
-				try {
-					$transaction->rollback();
-				} catch(\Throwable){
-				}
-			}
-			throw $error;
-		}
+		return $this->begin($isolation,$cancellation)->run($callback);
 	}
 	public function ping(? Cancellation $cancellation = null) : bool {
 		try {

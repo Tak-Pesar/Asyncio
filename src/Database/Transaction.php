@@ -53,6 +53,23 @@ final class Transaction implements Executor {
 			$this->finish();
 		}
 	}
+	public function run(callable $callback) : mixed {
+		try {
+			$result = $callback($this);
+			if($this->active){
+				$this->commit();
+			}
+			return $result;
+		} catch(\Throwable $error){
+			if($this->active){
+				try {
+					$this->rollback();
+				} catch(\Throwable){
+				}
+			}
+			throw $error;
+		}
+	}
 	public function isActive() : bool {
 		return $this->active;
 	}

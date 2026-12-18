@@ -1190,6 +1190,47 @@ test('http : upgrades to WebSocket and exchanges text , binary , fragmented and 
 	same(1000,$encrypted->getCloseCode());
 });
 
+test('http : WebSocket accepts a plain socket and reads and writes like a stream',function() : void {
+	$failures = array();
+	$port = serve(function(StreamSocket $client) use(& $failures) : void {
+		try {
+			$socket = WebSocket::accept($client,array('binary'),headers : array('x-served-by'=>'asyncio'));
+		} catch(HttpError $error){
+			$failures []= $error->getStatus();
+			return;
+		}
+		while(is_string($chunk = $socket->read(4,2))){
+			$socket->write(strtoupper($chunk));
+		}
+		$failures []= $socket->getCloseCode();
+	});
+	$socket = WebSocket::connect('ws://127.0.0.1:'.$port.'/stream',array('binary'),client : httpClient());
+	same('binary',$socket->protocol);
+	same(10,$socket->write('abcdefghij',2));
+	same('ABCD',$socket->read(null,2));
+	same(array('EFG','H','IJ'),array($socket->read(3,2),$socket->read(3,2),$socket->read(3,2)),'A read hands out a message piece by piece');
+	same($port,$socket->getPeerName()['port'],'Unknown methods go to the socket');
+	$binary = random_bytes(70000);
+	$socket->send(strval(null),true);
+	same(70000,$socket->write($binary));
+	$echo = strval(null);
+	while(strlen($echo) < 70000){
+		$echo .= $socket->read(1 << 15,2);
+	}
+	truthy($echo === strtoupper($binary) and $socket->isBinary());
+	throws(TimeoutError::class,fn() : string | false => $socket->read(null,0.05));
+	$socket->close(1001,'done');
+	same(array(false,false),array($socket->read(null,1),$socket->write('late')));
+	$reply = raw($port,"GET /stream HTTP/1.1\r\nHost: a\r\n\r\n",1);
+	truthy(str_starts_with($reply,'HTTP/1.1 400') and str_contains($reply,'A WebSocket handshake was expected'));
+	$reply = raw($port,"GET /stream HTTP/1.1\r\nHost: a\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",0.3);
+	truthy(str_starts_with($reply,'HTTP/1.1 101') and str_contains($reply,'x-served-by: asyncio') and str_contains($reply,'sec-websocket-accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo='));
+	eventually(function() use(& $failures) : bool {
+		return count($failures) === 3;
+	});
+	same(array(400,1001,1006),array(min($failures),$failures[0],max($failures)));
+});
+
 test('http : interoperates with curl and node over HTTP/1.1 and HTTP/2',function() : void {
 	$curl = strval(Process::find('curl'));
 	$node = strval(Process::find('node'));

@@ -8,8 +8,6 @@ use Tak\Asyncio\Loop;
 
 use Tak\Asyncio\Cancellation;
 
-use Tak\Asyncio\Sync\Mutex;
-
 use Tak\Asyncio\Promise\DeferredFuture;
 
 use Tak\Asyncio\Database\Redis\Push;
@@ -30,7 +28,7 @@ use Tak\Asyncio\Database\Errors\CancelledError;
 
 use SplQueue;
 
-final class Redis implements Connection {
+final class Redis extends Pipeline {
 	private const array EVENTS = array(
 		'message'=>'subscribe',
 		'pmessage'=>'psubscribe',
@@ -38,12 +36,7 @@ final class Redis implements Connection {
 	);
 	private const array CONFIRMATIONS = array('subscribe','psubscribe','ssubscribe','unsubscribe','punsubscribe','sunsubscribe');
 
-	private Config $config;
-	private Stream $stream;
-	private Mutex $mutex;
 	private SplQueue $pending;
-	private bool $reading = false;
-	private bool $closed = false;
 	private int $protocol = 2;
 	private int $confirmations = 0;
 	private array $subscriptions = array();
@@ -52,14 +45,8 @@ final class Redis implements Connection {
 	private ? \Closure $push = null;
 
 	public function __construct(Config | string $config){
-		$this->config = is_string($config) ? Config::parse($config) : $config;
-		$this->stream = new Stream($this->config);
-		$this->mutex = new Mutex;
+		parent::__construct($config);
 		$this->pending = new SplQueue;
-	}
-	public function connect(? Cancellation $cancellation = null) : void {
-		$this->closed = false;
-		$this->ready();
 	}
 	public function execute(array $arguments,? Cancellation $cancellation = null) : mixed {
 		$this->ready();
@@ -139,21 +126,8 @@ final class Redis implements Connection {
 	public function getServer() : array {
 		return $this->server;
 	}
-	public function isAlive() : bool {
-		return $this->stream->isAlive();
-	}
-	public function isClosed() : bool {
-		return $this->closed or $this->stream->isClosed();
-	}
 	public function isIdle() : bool {
 		return $this->stream->isClosed() === false and $this->pending->isEmpty() and empty($this->subscriptions);
-	}
-	public function close() : void {
-		$this->closed = true;
-		$this->fail(new ConnectionError('The connection is closed'));
-	}
-	public function getConfig() : Config {
-		return $this->config;
 	}
 	private function listen(string $kind,array $channels) : Subscription {
 		if(empty($channels)){
@@ -192,23 +166,7 @@ final class Redis implements Connection {
 			}
 		}
 	}
-	private function ready() : void {
-		if($this->reading or $this->stream->isAlive()){
-			return;
-		}
-		$lock = $this->mutex->acquire();
-		try {
-			if($this->stream->isAlive() === false){
-				if($this->closed){
-					throw new ConnectionError('The connection is closed');
-				}
-				$this->establish();
-			}
-		} finally {
-			$lock->release();
-		}
-	}
-	private function establish() : void {
+	protected function establish() : void {
 		$this->fail(new ConnectionError('The connection was lost'));
 		$this->stream->connect();
 		try {
@@ -336,7 +294,7 @@ final class Redis implements Connection {
 			call_user_func($this->push,$data);
 		}
 	}
-	private function fail(\Throwable $error) : void {
+	protected function fail(\Throwable $error) : void {
 		$this->stream->close();
 		$pending = $this->pending;
 		$waiting = $this->waiting;

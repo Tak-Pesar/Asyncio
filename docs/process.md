@@ -157,6 +157,8 @@ A task is a function name , a static method ( `[Class::class,'method']` or `'Cla
 - On Revolt with a POSIX system the pipes of a process are watched by the loop directly
 - On Swoole and on Windows pipes can not be watched like that , so the child is connected through local TCP sockets instead. That is automatic , `sockets : true` forces it elsewhere
 - On Windows a pipe can not be read without blocking the whole loop , so `sockets : false` is ignored there
+- On Windows a process that exits resets its sockets and what the parent had not read yet is lost , so stdout and stderr are written to temporary files there and read from them while the process runs. Nothing is lost that way , new output is seen within 20 ms and the files are removed when the stream ends. `files : true` does the same elsewhere , `files : false` goes back to sockets
+- The worker pool keeps sockets on Windows too , its workers stay alive between tasks
 - The exit of a process is noticed through a watch pipe on file descriptor 3 of the child , without polling and without `SIGCHLD`
 - The API and the tests in `tests/ProcessTest.php` are the same on both drivers
 
@@ -167,7 +169,8 @@ A task is a function name , a static method ( `[Class::class,'method']` or `'Cla
 - No pseudo terminal , a program that insists on a TTY does not get one
 - No process groups or sessions , `tree : true` finds the descendants through `/proc` at the moment of the signal , so it needs Linux
 - Resource limits are soft limits set with `ext-posix` , a process may lower them further but a privileged one could raise them. The `memory` limit is the address space , which some runtimes reserve generously
-- Windows uses sockets instead of pipes and `cmd /C` for `shell()` , signals , resource limits and `tree` are not available there
+- Windows uses a socket for stdin , temporary files for stdout and stderr and `cmd /C` for `shell()` , signals , resource limits and `tree` are not available there
+- With temporary files a stream ends when the process itself exits , output of a grandchild that outlives it is not read , and the file grows with the output until then
 - On Windows the exit of a process is noticed by polling , at most 50 ms late
 - `Process::SIGUSR1` , `SIGUSR2` , `SIGCONT` and `SIGSTOP` carry the number of the platform , they differ between Linux , macOS and the BSDs
 - The child gets file descriptor 3 , a program that uses that descriptor itself conflicts with it

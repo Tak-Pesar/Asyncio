@@ -25,7 +25,7 @@ final class Stream implements \IteratorAggregate {
 	private array $pending = array();
 	private bool $referenced = true;
 
-	public function __construct(private mixed $resource,public readonly bool $readable = true,public readonly bool $writable = false){
+	public function __construct(private mixed $resource,public readonly bool $readable = true,public readonly bool $writable = false,private ? string $path = null,private ? \Closure $alive = null){
 		$this->buffer = strval(null);
 		@stream_set_blocking($resource,false);
 		@stream_set_read_buffer($resource,0);
@@ -134,6 +134,7 @@ final class Stream implements \IteratorAggregate {
 			if(is_resource($this->resource)){
 				@fclose($this->resource);
 			}
+			$this->discard();
 			foreach($pending as $callback){
 				$callback(new ClosedError('The stream was closed'));
 			}
@@ -162,19 +163,33 @@ final class Stream implements \IteratorAggregate {
 		if($this->readable === false){
 			throw new \LogicException('The stream is not readable');
 		}
+		$deadline = $timeout > 0 ? microtime(true) + $timeout : 0;
+		$pause = 0.001;
 		while($this->ended === false and is_resource($this->resource)){
+			$last = (is_null($this->alive) === false and call_user_func($this->alive) === false);
+			is_null($this->alive) || @fseek($this->resource,$this->received);
 			$chunk = @fread($this->resource,$limit);
 			if(is_string($chunk) and $chunk !== strval(null)){
 				$this->received += strlen($chunk);
 				return $chunk;
 			}
-			if($chunk === false or @feof($this->resource)){
+			if(is_null($this->alive) ? ($chunk === false or @feof($this->resource)) : $last){
 				break;
+			} else if(is_null($this->alive)){
+				$this->wait(true,$timeout,$cancellation);
+			} else {
+				watch(null,true,$this->pending,$this->remaining($deadline),$cancellation,poll : $pause,referenced : $this->referenced);
+				$pause = min(0.02,$pause * 2);
 			}
-			$this->wait(true,$timeout,$cancellation);
 		}
 		$this->ended = true;
+		$this->discard();
 		return null;
+	}
+	private function discard() : void {
+		if(is_null($this->path) === false and (@unlink($this->path) or is_file($this->path) === false)){
+			$this->path = null;
+		}
 	}
 	private function remaining(float $deadline) : float {
 		if($deadline <= 0){

@@ -191,10 +191,11 @@ test('process : streams stdin and stdout incrementally without blocking the loop
 	throws(ProcessError::class,fn() : ? string => $process->getStdout()->readLine(1000),'longer than 1000 bytes');
 	$process = start(php('usleep(300000); echo strlen(stream_get_contents(STDIN));'));
 	$started = microtime(true);
-	$process->getStdin()->write(str_repeat('z',1 << 20));
+	$size = Suite::WINDOWS ? 1 << 24 : 1 << 20;
+	$process->getStdin()->write(str_repeat('z',$size));
 	truthy(microtime(true) - $started > 0.2,'The writer waited for the reader');
 	$process->getStdin()->end();
-	same(strval(1 << 20),$process->getStdout()->readAll());
+	same(strval($size),$process->getStdout()->readAll());
 	$process = start(php('fclose(STDIN); usleep(400000);'));
 	throws(ClosedError::class,function() use($process) : void {
 		for($i = 0;$i < 64;$i++){

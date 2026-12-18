@@ -106,7 +106,7 @@ final class Stream implements \IteratorAggregate {
 			if($this->closed or is_resource($this->resource) === false){
 				throw new ClosedError('The stream is closed');
 			}
-			$result = @fwrite($this->resource,$written === 0 ? $data : substr($data,$written,self::CHUNK_SIZE));
+			$result = @fwrite($this->resource,substr($data,$written,self::CHUNK_SIZE));
 			if($result === false){
 				$this->close();
 				throw new ClosedError('The other side of the stream is closed');

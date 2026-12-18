@@ -157,6 +157,7 @@ A task is a function name , a static method ( `[Class::class,'method']` or `'Cla
 - On Revolt with a POSIX system the pipes of a process are watched by the loop directly
 - On Swoole and on Windows pipes can not be watched like that , so the child is connected through local TCP sockets instead. That is automatic , `sockets : true` forces it elsewhere
 - On Windows a pipe can not be read without blocking the whole loop , so `sockets : false` is ignored there
+- `write()` hands the data to the system in pieces of 64 KB and waits when the process is not reading. Windows takes a single write of any size into its own memory at once , so one large piece would never wait there
 - On Windows a process that exits resets its sockets and what the parent had not read yet is lost , so stdout and stderr are written to temporary files there and read from them while the process runs. Nothing is lost that way , new output is seen within 20 ms and the files are removed when the stream ends. `files : true` does the same elsewhere , `files : false` goes back to sockets
 - The worker pool keeps sockets on Windows too , its workers stay alive between tasks
 - The exit of a process is noticed through a watch pipe on file descriptor 3 of the child , without polling and without `SIGCHLD`

@@ -250,7 +250,7 @@ final class WorkerPool {
 		array_push($command,__DIR__.DIRECTORY_SEPARATOR.'runner.php',strval($this->autoload),strval($this->maxMessageSize),...$this->files);
 		$worker = new \stdClass();
 		$worker->id = ++$this->sequence;
-		$worker->process = Process::start($command,cwd : $this->cwd,env : $this->env,limits : $this->limits)->unreference();
+		$worker->process = Process::start($command,cwd : $this->cwd,env : $this->env,limits : $this->limits,files : false)->unreference();
 		$worker->state = 'starting';
 		$worker->job = null;
 		$worker->tasks = 0;

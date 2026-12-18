@@ -69,7 +69,11 @@ function watch(mixed $resource,bool $readable,array & $pending,float $timeout = 
 		Loop::cancel($id);
 		$suspension->resume();
 	};
-	$id = $readable ? Loop::onReadable($resource,$callback) : Loop::onWritable($resource,$callback);
+	$id = match(true){
+		is_null($resource) => Loop::delay($poll,static fn() : null => $suspension->resume()),
+		$readable => Loop::onReadable($resource,$callback),
+		default => Loop::onWritable($resource,$callback)
+	};
 	$referenced || Loop::unreference($id);
 	$pending[$id] = static function(? \Throwable $exception = null) use($suspension,$id,$message) : void {
 		Loop::cancel($id);
@@ -79,7 +83,7 @@ function watch(mixed $resource,bool $readable,array & $pending,float $timeout = 
 		Loop::cancel($id);
 		$suspension->throw(new TimeoutError('Operation timed out'));
 	}) : null;
-	$retry = $poll > 0 ? Loop::delay($poll,static function() use($suspension,$id) : void {
+	$retry = ($poll > 0 and is_null($resource) === false) ? Loop::delay($poll,static function() use($suspension,$id) : void {
 		Loop::cancel($id);
 		$suspension->resume();
 	}) : null;

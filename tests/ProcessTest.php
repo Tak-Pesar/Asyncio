@@ -26,6 +26,8 @@ use Tak\Asyncio\Errors\TimeoutError;
 
 use Tak\Asyncio\Errors\CancelledError;
 
+use function Tak\Asyncio\map;
+
 use function Tak\Asyncio\async;
 
 use function Tak\Asyncio\spawn;
@@ -124,6 +126,33 @@ test('process : runs commands without a shell and collects output , errors and e
 		$process = shell('printf "%s" "$ASYNCIO_SAMPLE" | tr a-z A-Z ; exit 7',env : array('ASYNCIO_SAMPLE'=>'piped'));
 		same(array('PIPED',7),array($process->getStdout()->readAll(),$process->wait()));
 	}
+});
+
+test('process : reads the output through temporary files without losing the last bytes',function() : void {
+	$before = glob(sys_get_temp_dir().DIRECTORY_SEPARATOR.'aio*');
+	same('outerr',run(php('echo "out";fwrite(STDERR,"err");'),merge : true,files : true)->stdout);
+	$outputs = map(range(1,12),static function(int $number) : string {
+		$result = run(php('usleep(5000);echo $argv[1] * 3;fwrite(STDERR,"e".$argv[1]);',strval($number)),files : true);
+		return $result->stdout.$result->stderr;
+	},6);
+	same(array_map(static fn(int $number) : string => strval($number * 3).'e'.$number,range(1,12)),$outputs);
+	$process = start(php('while(($line = fgets(STDIN)) !== false){ echo strrev(trim($line)),PHP_EOL; } fwrite(STDERR,"closing"); exit(4);'),files : true);
+	foreach(array('abc'=>'cba','hello world'=>'dlrow olleh') as $line => $expected){
+		$process->getStdin()->write($line.PHP_EOL);
+		same($expected,$process->getStdout()->readLine());
+	}
+	throws(TimeoutError::class,fn() : ? string => $process->getStdout()->read(null,0.05));
+	$process->getStdin()->close();
+	same(4,$process->wait());
+	same(array(null,'closing',null,true),array($process->getStdout()->read(),$process->getStderr()->readAll(),$process->getStderr()->read(),$process->getStderr()->isEnded()));
+	$large = run(php('echo str_repeat("x",3000000);fwrite(STDERR,str_repeat("y",70000));'),files : true);
+	same(array(3000000,70000),array(strlen($large->stdout),strlen($large->stderr)));
+	$killed = start(php('echo "partial";sleep(30);'),files : true);
+	same('partial',$killed->getStdout()->read(null,5));
+	$killed->kill();
+	same(array(null,false),array($killed->getStdout()->read(null,5),$killed->wait() === 0));
+	unset($process,$killed);
+	same($before,glob(sys_get_temp_dir().DIRECTORY_SEPARATOR.'aio*'),'The temporary files are removed');
 });
 
 test('process : streams stdin and stdout incrementally without blocking the loop',function() : void {

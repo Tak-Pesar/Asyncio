@@ -60,7 +60,7 @@ final class Process {
 	private function __construct(private array $command){
 		$this->waiters = new Waiters();
 	}
-	public static function start(array $command,? string $cwd = null,? array $env = null,bool $inherit = true,mixed $stdin = 'pipe',mixed $stdout = 'pipe',mixed $stderr = 'pipe',bool $merge = false,array $limits = array(),float $timeout = 0,float $grace = 5,bool $tree = false,? Cancellation $cancellation = null,? bool $sockets = null) : self {
+	public static function start(array $command,? string $cwd = null,? array $env = null,bool $inherit = true,mixed $stdin = 'pipe',mixed $stdout = 'pipe',mixed $stderr = 'pipe',bool $merge = false,array $limits = array(),float $timeout = 0,float $grace = 5,bool $tree = false,? Cancellation $cancellation = null,? bool $sockets = null,? bool $files = null) : self {
 		$command = array_map(strval(...),array_values($command));
 		if(empty($command) or $command[0] === strval(null)){
 			throw new ProcessError('The command is empty');
@@ -77,11 +77,14 @@ final class Process {
 		$cancellation?->throwIfCancelled();
 		$windows = DIRECTORY_SEPARATOR === chr(92);
 		$sockets = ($windows or ($sockets ?? Loop::name() === 'Swoole'));
+		$files = ($files ?? $windows);
 		$null = $windows ? 'NUL' : '/dev/null';
 		$pipe = static fn(string $mode) : array => $sockets ? array('socket') : array('pipe',$mode);
 		$spec = array();
+		$paths = array();
 		foreach(array($stdin,$stdout,$merge ? array('redirect',1) : $stderr) as $index => $target){
 			$spec[$index] = match(true){
+				($target === 'pipe' and $files and $index > 0) => array('file',$paths[$index] = tempnam(sys_get_temp_dir(),'aio') ?: throw new ProcessError('A temporary file for the output could not be created'),'a'),
 				$target === 'pipe' => $pipe($index === 0 ? 'r' : 'w'),
 				$target === 'null' , is_null($target) => array('file',$null,$index === 0 ? 'r' : 'w'),
 				$target === 'inherit' => match($index){ 0 => STDIN , 1 => STDOUT , default => STDERR },
@@ -115,6 +118,7 @@ final class Process {
 			}
 		}
 		if(is_resource($handle) === false){
+			array_map(unlink(...),$paths);
 			throw new ProcessError('The process '.basename($command[0]).' could not be started'.(is_null($message) ? strval(null) : ' : '.$message));
 		}
 		$status = self::native(static fn() : array => proc_get_status($handle));
@@ -125,9 +129,15 @@ final class Process {
 		$process->grace = $grace;
 		$process->tree = $tree;
 		$process->stdin = isset($pipes[0]) ? new Stream($pipes[0],false,true) : null;
-		$process->stdout = isset($pipes[1]) ? new Stream($pipes[1],true,false) : null;
-		$process->stderr = isset($pipes[2]) ? new Stream($pipes[2],true,false) : null;
 		$reference = \WeakReference::create($process);
+		$alive = static fn() : bool => $reference->get()?->check() === false;
+		foreach(array(1=>'stdout',2=>'stderr') as $index => $name){
+			$process->$name = match(true){
+				isset($pipes[$index]) => new Stream($pipes[$index],true,false),
+				isset($paths[$index]) => new Stream(fopen($paths[$index],'r'),true,false,$paths[$index],$alive),
+				default => null
+			};
+		}
 		if(isset($pipes[3])){
 			$process->watch = $pipes[3];
 			stream_set_blocking($pipes[3],false);

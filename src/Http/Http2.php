@@ -16,8 +16,6 @@ use Tak\Asyncio\Socket\Connection;
 
 use Tak\Asyncio\Errors\ClosedError;
 
-use Tak\Asyncio\Errors\TimeoutError;
-
 use Tak\Asyncio\Errors\CancelledError;
 
 use function Tak\Asyncio\async;

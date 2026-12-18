@@ -447,6 +447,7 @@ test('workers : bound the queue , order tasks , recycle and stop idle workers an
 	same(array(1,1),array($elastic->getStats()['workers'],$elastic->getStats()['idle']));
 	truthy($elastic->getWorkers()[0]['memory'] > 0,'The health check reports the memory of idle workers');
 	$pid = $elastic->getWorkers()[0]['pid'];
+	function_exists('posix_kill') || skip('Kill Processes need the posix extension');
 	posix_kill($pid,9);
 	eventually(fn() : bool => $elastic->getStats()['idle'] === 1 and $elastic->getWorkers()[0]['pid'] !== $pid,3,'A worker that dies while idle is replaced');
 	same(64,$elastic->run('Tak\Asyncio\Tests\Tasks\square',array(8)));

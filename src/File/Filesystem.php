@@ -8,8 +8,6 @@ use Tak\Asyncio\Loop;
 
 use Tak\Asyncio\FileDriver;
 
-use Tak\Asyncio\ByteStream\ResourceStream;
-
 use function Tak\Asyncio\async;
 
 use Swoole\Coroutine\System;

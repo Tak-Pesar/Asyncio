@@ -1,0 +1,126 @@
+name: Tests
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  tests:
+    name: PHP ${{ matrix.php }} , ${{ matrix.loop }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        php: [ '8.4' ]
+        loop: [ Revolt , Swoole ]
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: asyncio
+        ports: [ '3306:3306' ]
+        options: >-
+          --health-cmd "mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: root
+          MARIADB_DATABASE: asyncio
+        ports: [ '3307:3306' ]
+        options: >-
+          --health-cmd "healthcheck.sh --connect --innodb_initialized"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: asyncio
+          POSTGRES_PASSWORD: secret
+          POSTGRES_DB: asyncio
+        ports: [ '5432:5432' ]
+        options: >-
+          --health-cmd "pg_isready -U asyncio"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+      mongodb:
+        image: mongo:7
+        ports: [ '27017:27017' ]
+        options: >-
+          --health-cmd "mongosh --quiet --eval \"db.runCommand({ ping : 1 }).ok\""
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+      redis:
+        image: redis:7
+        ports: [ '6379:6379' ]
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: ${{ matrix.loop == 'Swoole' && 'swoole, sqlite3, openssl, mbstring, pcntl' || ':swoole, sqlite3, openssl, mbstring, pcntl' }}
+          coverage: none
+          tools: composer
+
+      - name: Install dependencies
+        run: composer update --no-interaction --no-progress --prefer-dist
+
+      - name: Prepare the database accounts
+        run: |
+          docker exec ${{ job.services.mysql.id }} mysql -uroot -proot -e "
+            SET GLOBAL max_allowed_packet = 67108864;
+            CREATE USER 'asyncio'@'%' IDENTIFIED WITH caching_sha2_password BY 'secret';
+            CREATE USER 'asyncio_native'@'%' IDENTIFIED WITH mysql_native_password BY 'secret';
+            CREATE USER 'asyncio_empty'@'%' IDENTIFIED BY '';
+            GRANT ALL PRIVILEGES ON *.* TO 'asyncio'@'%' , 'asyncio_native'@'%' , 'asyncio_empty'@'%';
+          "
+          docker exec ${{ job.services.mariadb.id }} mariadb -uroot -proot -e "
+            SET GLOBAL max_allowed_packet = 67108864;
+            CREATE USER 'asyncio'@'%' IDENTIFIED BY 'secret';
+            GRANT ALL PRIVILEGES ON *.* TO 'asyncio'@'%';
+          "
+
+      - name: Start the password protected redis server
+        run: |
+          mkdir -p "$RUNNER_TEMP/redis"
+          openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj "/CN=localhost" -keyout "$RUNNER_TEMP/redis/key.pem" -out "$RUNNER_TEMP/redis/cert.pem"
+          chmod 644 "$RUNNER_TEMP/redis/key.pem"
+          docker run -d --name redis-auth -p 6380:6380 -p 6381:6381 -v "$RUNNER_TEMP/redis:/certs:ro" redis:7 redis-server --port 6380 --requirepass secret --tls-port 6381 --tls-cert-file /certs/cert.pem --tls-key-file /certs/key.pem --tls-auth-clients no
+          for attempt in $(seq 1 30); do docker exec redis-auth redis-cli -p 6380 -a secret --no-auth-warning ping && break || sleep 1; done
+          docker exec redis-auth redis-cli -p 6380 -a secret --no-auth-warning ACL SETUSER asyncio on '>secret' '~*' '&*' '+@all'
+
+      - name: Start the message brokers
+        run: |
+          docker run -d --name nats -p 4222:4222 nats:2 -js
+          docker run -d --name mosquitto -p 1883:1883 eclipse-mosquitto:2 mosquitto -c /mosquitto-no-auth.conf
+          docker run -d --name rabbitmq -p 5672:5672 -e RABBITMQ_DEFAULT_USER=asyncio -e RABBITMQ_DEFAULT_PASS=secret rabbitmq:3
+          docker run -d --name kafka -p 9092:9092 apache/kafka:3.9.0
+          for attempt in $(seq 1 60); do docker exec rabbitmq rabbitmq-diagnostics -q ping && break || sleep 2; done
+          for attempt in $(seq 1 60); do docker logs kafka 2>&1 | grep -q "Kafka Server started" && break || sleep 2; done
+
+      - name: Show the servers the tests will use
+        env:
+          ASYNCIO_AMQP: amqp://asyncio:secret@127.0.0.1:5672
+        run: php tests/run.php --services
+
+      - name: Run the tests
+        env:
+          ASYNCIO_TEST_DRIVER: ${{ matrix.loop }}
+          ASYNCIO_TEST_TIMEOUT: 180
+          ASYNCIO_AMQP: amqp://asyncio:secret@127.0.0.1:5672
+        run: php tests/run.php

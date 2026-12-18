@@ -4,6 +4,8 @@ declare(strict_types = 1);
 
 namespace Tak\Asyncio;
 
+use Tak\Asyncio\Errors\CancelledError;
+
 abstract class Cancellable implements Cancellation {
 	private string $next = 'a';
 	private array $callbacks = array();
@@ -35,9 +37,12 @@ abstract class Cancellable implements Cancellation {
 	public function isRequested() : bool {
 		return boolval($this->requested);
 	}
+	public function getException() : ? \Throwable {
+		return $this->exception;
+	}
 	public function throwIfCancelled() : void {
 		if($this->requested){
-			throw new \RuntimeException('Task was cancelled before awaiting');
+			throw $this->exception ?? new CancelledError('Task was cancelled before awaiting');
 		}
 	}
 }

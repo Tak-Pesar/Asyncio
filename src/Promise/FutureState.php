@@ -14,6 +14,8 @@ final class FutureState {
 	public ? \Closure $finally = null;
 	public ? \Throwable $error = null;
 	public array $suspensions = [];
+	public array $callbacks = [];
+	public int $next = 0;
 
 	public function complete(mixed $value = null) : void {
 		if($this->isComplete === false){
@@ -27,6 +29,7 @@ final class FutureState {
 			if(is_null($this->finally) === false){
 				call_user_func($this->finally);
 			}
+			$this->settle();
 		}
 	}
 	public function ignore() : void {
@@ -42,6 +45,13 @@ final class FutureState {
 		$this->finally = $finally;
 		if($this->isComplete){
 			Loop::queue($finally);
+		}
+	}
+	public function done(\Closure $callback) : void {
+		if($this->isComplete){
+			Loop::queue($callback,$this->error,$this->result);
+		} else {
+			$this->callbacks []= $callback;
 		}
 	}
 	public function error(\Throwable $throwable) : void {
@@ -63,6 +73,14 @@ final class FutureState {
 			if(is_null($this->finally) === false){
 				call_user_func($this->finally);
 			}
+			$this->settle();
+		}
+	}
+	private function settle() : void {
+		$callbacks = $this->callbacks;
+		$this->callbacks = [];
+		foreach($callbacks as $callback){
+			Loop::queue($callback,$this->error,$this->result);
 		}
 	}
 }

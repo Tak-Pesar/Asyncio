@@ -254,11 +254,11 @@ class WebSocket {
 		if($len === 126){
 			$ext = $this->readExact(2,$timeout);
 			if($ext === false) return false;
-			$len = unpack('n',$ext)[true];
+			$len = unpack('n',$ext)[1];
 		} else if($len === 127){
 			$ext = $this->readExact(8,$timeout);
 			if($ext === false) return false;
-			$len = unpack('J',$ext)[true];
+			$len = unpack('J',$ext)[1];
 		}
 		if($maskedExpected === $masked){
 			$mask = strval(null);

@@ -14,8 +14,6 @@ use Tak\Asyncio\Socket\TlsContext;
 
 use Tak\Asyncio\Errors\ClosedError;
 
-use Tak\Asyncio\Errors\TimeoutError;
-
 use function Tak\Asyncio\async;
 
 use function Tak\Asyncio\delay;

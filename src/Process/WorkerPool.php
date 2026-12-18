@@ -136,7 +136,7 @@ final class WorkerPool {
 		return array_merge(array(
 			'workers'=>count($this->workers),
 			'starting'=>$states['starting'] ?? 0,
-			'idle'=>$states['idle'] ?? 0,
+			'idle'=>($states['idle'] ?? 0) + ($states['checking'] ?? 0),
 			'busy'=>$states['busy'] ?? 0,
 			'queued'=>count($this->queue),
 			'running'=>count($this->running)
@@ -498,15 +498,17 @@ final class WorkerPool {
 	}
 	private function sweep() : void {
 		$now = microtime(true);
+		$kept = count(array_filter($this->workers,static fn(\stdClass $worker) : bool => in_array($worker->state,array('stopping','stopped'),true) === false));
 		foreach($this->workers as $worker){
 			if($worker->state === 'idle'){
 				if($worker->process->isRunning() === false){
 					$this->retire($worker,new WorkerError('The worker stopped while it was idle'));
-				} else if($this->idleTimeout > 0 and $now - $worker->since >= $this->idleTimeout and count($this->workers) > $this->min){
+				} else if($this->idleTimeout > 0 and $now - $worker->since >= $this->idleTimeout and $kept > $this->min){
+					$kept--;
 					$worker->state = 'stopping';
 					async($this->stop(...),$worker)->ignore();
 				} else if($this->heartbeat > 0 and $now - max($worker->checked,$worker->since) >= $this->heartbeat){
-					$worker->state = 'busy';
+					$worker->state = 'checking';
 					async($this->check(...),$worker)->ignore();
 				}
 			}

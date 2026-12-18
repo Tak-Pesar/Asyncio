@@ -442,9 +442,16 @@ test('workers : bound the queue , order tasks , recycle and stop idle workers an
 	eventually(fn() : bool => $elastic->getStats()['idle'] === 1,5,'The minimum number of workers is started up front');
 	$elastic->map(range(1,6),'Tak\Asyncio\Tests\Tasks\square',2);
 	same(3,$elastic->getStats()['workers']);
+	$pids = array_column($elastic->getWorkers(),'pid');
 	eventually(fn() : bool => $elastic->getStats()['workers'] === 1,3,'Idle workers above the minimum are stopped');
-	delay(0.3);
-	same(array(1,1),array($elastic->getStats()['workers'],$elastic->getStats()['idle']));
+	$kept = $elastic->getWorkers()[0]['pid'];
+	truthy(in_array($kept,$pids,true),'The worker that is kept is not a new one');
+	$samples = array();
+	for($i = 0;$i < 60;$i++){
+		delay(0.005);
+		$samples []= $elastic->getStats()['idle'];
+	}
+	same(array(1,array(1),$kept),array($elastic->getStats()['workers'],array_values(array_unique($samples)),$elastic->getWorkers()[0]['pid']),'One worker is kept and stays idle while its health is checked');
 	truthy($elastic->getWorkers()[0]['memory'] > 0,'The health check reports the memory of idle workers');
 	$pid = $elastic->getWorkers()[0]['pid'];
 	function_exists('posix_kill') || skip('Kill Processes need the posix extension');

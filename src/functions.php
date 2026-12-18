@@ -61,6 +61,40 @@ function delay(float $seconds,? Cancellation $cancellation = null) : void {
 	}
 }
 
+function watch(mixed $resource,bool $readable,array & $pending,float $timeout = -1,? Cancellation $cancellation = null,string $message = 'The stream operation was cancelled',float $poll = 0,bool $referenced = true) : void {
+	$cancellation = TaskState::cancellation($cancellation);
+	$cancellation?->throwIfCancelled();
+	$suspension = Loop::getSuspension();
+	$callback = static function(string $id) use($suspension) : void {
+		Loop::cancel($id);
+		$suspension->resume();
+	};
+	$id = $readable ? Loop::onReadable($resource,$callback) : Loop::onWritable($resource,$callback);
+	$referenced || Loop::unreference($id);
+	$pending[$id] = static function(? \Throwable $exception = null) use($suspension,$id,$message) : void {
+		Loop::cancel($id);
+		$suspension->throw(is_null($exception) ? new CancelledError($message) : $exception);
+	};
+	$timer = $timeout > 0 ? Loop::delay($timeout,static function() use($suspension,$id) : void {
+		Loop::cancel($id);
+		$suspension->throw(new TimeoutError('Operation timed out'));
+	}) : null;
+	$retry = $poll > 0 ? Loop::delay($poll,static function() use($suspension,$id) : void {
+		Loop::cancel($id);
+		$suspension->resume();
+	}) : null;
+	$cancel = $cancellation?->subscribe($pending[$id]);
+	try {
+		$suspension->suspend();
+	} finally {
+		unset($pending[$id]);
+		Loop::cancel($id);
+		is_null($timer) || Loop::cancel($timer);
+		is_null($retry) || Loop::cancel($retry);
+		$cancellation?->unsubscribe($cancel);
+	}
+}
+
 function await(array $futures) : array {
 	return array_map(fn(Future $future) : mixed => $future->await(),$futures);
 }

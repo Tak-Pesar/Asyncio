@@ -163,22 +163,7 @@ final class Pool implements Executor {
 		return $transaction->finally(fn() : null => $this->release($connection));
 	}
 	public function transaction(callable $callback,? string $isolation = null,? Cancellation $cancellation = null) : mixed {
-		$transaction = $this->begin($isolation,$cancellation);
-		try {
-			$result = $callback($transaction);
-			if($transaction->isActive()){
-				$transaction->commit();
-			}
-			return $result;
-		} catch(\Throwable $error){
-			if($transaction->isActive()){
-				try {
-					$transaction->rollback();
-				} catch(\Throwable){
-				}
-			}
-			throw $error;
-		}
+		return $this->begin($isolation,$cancellation)->run($callback);
 	}
 	public function __call(string $name,array $arguments) : mixed {
 		return $this->use(static fn(Connection $connection) : mixed => $connection->$name(...$arguments));

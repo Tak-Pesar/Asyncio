@@ -18,6 +18,8 @@ use Swoole\Coroutine\Socket;
 
 use Swoole\Runtime;
 
+use function Tak\Asyncio\watch;
+
 class StreamSocket {
 	protected object $socket;
 	private mixed $resource = null;
@@ -459,11 +461,11 @@ class StreamSocket {
 			$failure = null;
 			$socket = $this->socket;
 			$id = $cancellation?->subscribe(static function(? \Throwable $exception = null) use(& $failure,$socket,$event) : void {
-				$failure ??= is_null($exception) ? new CancelledError('The socket operation was cancelled') : $exception;
+				$failure ??= $exception ?? CancelledError::class;
 				$socket->cancel($event);
 			});
 			$timer = $timeout > 0 ? Loop::delay($timeout,static function() use(& $failure,$socket,$event) : void {
-				$failure ??= new TimeoutError('Operation timed out');
+				$failure ??= TimeoutError::class;
 				$socket->cancel($event);
 			}) : null;
 			try {
@@ -473,7 +475,11 @@ class StreamSocket {
 				is_null($timer) || Loop::cancel($timer);
 			}
 			if(is_null($failure) === false){
-				throw $failure;
+				throw match($failure){
+					CancelledError::class => new CancelledError('The socket operation was cancelled'),
+					TimeoutError::class => new TimeoutError('Operation timed out'),
+					default => $failure
+				};
 			}
 		}
 		if($result === false and $this->socket->errCode === SOCKET_ETIMEDOUT){
@@ -503,35 +509,9 @@ class StreamSocket {
 		}
 	}
 	private function wait(bool $readable,float $timeout,string $message,? Cancellation $cancellation = null,float $poll = 0) : void {
-		$cancellation = TaskState::cancellation($cancellation);
-		$cancellation?->throwIfCancelled();
-		$suspension = Loop::getSuspension();
-		$callback = static function(string $id) use($suspension) : void {
-			Loop::cancel($id);
-			$suspension->resume();
-		};
-		$id = $readable ? Loop::onReadable($this->getResource(),$callback) : Loop::onWritable($this->getResource(),$callback);
-		$this->pending[$id] = static function(? \Throwable $exception = null) use($suspension,$id,$message) : void {
-			Loop::cancel($id);
-			$suspension->throw(is_null($exception) ? new CancelledError($message) : $exception);
-		};
-		$timer = $timeout > 0 ? Loop::delay($timeout,static function() use($suspension,$id) : void {
-			Loop::cancel($id);
-			$suspension->throw(new TimeoutError('Operation timed out'));
-		}) : null;
-		$retry = $poll > 0 ? Loop::delay($poll,static function() use($suspension,$id) : void {
-			Loop::cancel($id);
-			$suspension->resume();
-		}) : null;
-		$cancel = $cancellation?->subscribe($this->pending[$id]);
 		try {
-			$suspension->suspend();
+			watch($this->getResource(),$readable,$this->pending,$timeout,$cancellation,$message,$poll);
 		} finally {
-			unset($this->pending[$id]);
-			Loop::cancel($id);
-			is_null($timer) || Loop::cancel($timer);
-			is_null($retry) || Loop::cancel($retry);
-			$cancellation?->unsubscribe($cancel);
 			$this->activity = microtime(true);
 		}
 	}

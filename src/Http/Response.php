@@ -4,13 +4,10 @@ declare(strict_types = 1);
 
 namespace Tak\Asyncio\Http;
 
-final class Response {
+final class Response extends Message {
 	public const array REASONS = array(100=>'Continue',101=>'Switching Protocols',103=>'Early Hints',200=>'OK',201=>'Created',202=>'Accepted',203=>'Non-Authoritative Information',204=>'No Content',205=>'Reset Content',206=>'Partial Content',300=>'Multiple Choices',301=>'Moved Permanently',302=>'Found',303=>'See Other',304=>'Not Modified',307=>'Temporary Redirect',308=>'Permanent Redirect',400=>'Bad Request',401=>'Unauthorized',402=>'Payment Required',403=>'Forbidden',404=>'Not Found',405=>'Method Not Allowed',406=>'Not Acceptable',407=>'Proxy Authentication Required',408=>'Request Timeout',409=>'Conflict',410=>'Gone',411=>'Length Required',412=>'Precondition Failed',413=>'Content Too Large',414=>'URI Too Long',415=>'Unsupported Media Type',416=>'Range Not Satisfiable',417=>'Expectation Failed',418=>'I\'m a teapot',421=>'Misdirected Request',422=>'Unprocessable Content',425=>'Too Early',426=>'Upgrade Required',428=>'Precondition Required',429=>'Too Many Requests',431=>'Request Header Fields Too Large',451=>'Unavailable For Legal Reasons',500=>'Internal Server Error',501=>'Not Implemented',502=>'Bad Gateway',503=>'Service Unavailable',504=>'Gateway Timeout',505=>'HTTP Version Not Supported');
 
-	private Headers $headers;
-	private Body $body;
 	private ? string $reason;
-	public string $version = '1.1';
 	public ? Request $request = null;
 	public ? Response $previous = null;
 	public ? \Closure $upgrade = null;
@@ -63,40 +60,6 @@ final class Response {
 	}
 	public function getReason() : string {
 		return $this->reason ?? self::REASONS[$this->status] ?? strval(null);
-	}
-	public function getHeaders() : Headers {
-		return $this->headers;
-	}
-	public function getHeader(string $name,? string $default = null) : ? string {
-		return $this->headers->get($name,$default);
-	}
-	public function hasHeader(string $name) : bool {
-		return $this->headers->has($name);
-	}
-	public function setHeader(string $name,string | int | float | array $value) : self {
-		$this->headers->set($name,$value);
-		return $this;
-	}
-	public function addHeader(string $name,string | int | float $value) : self {
-		$this->headers->add($name,$value);
-		return $this;
-	}
-	public function removeHeader(string ...$names) : self {
-		$this->headers->remove(...$names);
-		return $this;
-	}
-	public function getBody() : Body {
-		return $this->body;
-	}
-	public function setBody(mixed $body) : self {
-		$this->body = Body::from($body);
-		return $this;
-	}
-	public function getVersion() : string {
-		return $this->version;
-	}
-	public function getContentType() : ? string {
-		return Headers::parameters(strval($this->headers->first('content-type')))[0] ?? null;
 	}
 	public function read(int $limit = 0) : string {
 		return $this->body->buffer($limit);

@@ -454,25 +454,7 @@ final class Client {
 		return $response->setBody($body);
 	}
 	public function websocket(Uri | string $uri,array $protocols = array(),Headers | iterable $headers = array(),? Cancellation $cancellation = null,? float $timeout = null,int $maxMessageSize = 1 << 24) : WebSocket {
-		$uri = Uri::parse($uri);
-		$uri = $uri->with(scheme : array('ws'=>'http','wss'=>'https')[$uri->scheme] ?? $uri->scheme);
-		$key = base64_encode(random_bytes(16));
-		$headers = Headers::from($headers)->set('connection','Upgrade')->set('upgrade','websocket')->set('sec-websocket-version','13')->set('sec-websocket-key',$key);
-		empty($protocols) || $headers->set('sec-websocket-protocol',implode(', ',$protocols));
-		$response = $this->request('GET',$uri,$headers,cancellation : $cancellation,timeout : $timeout,redirects : 0,retries : 0,attributes : array('protocol'=>'http/1.1'));
-		$connection = $response->info['connection'] ?? null;
-		if($response->getStatus() !== 101 or is_null($connection) or strtolower(strval($response->getHeader('upgrade'))) !== 'websocket' or $response->getHeader('sec-websocket-accept') !== WebSocket::accept($key)){
-			isset($response->info['release']) and call_user_func($response->info['release']);
-			$response->getBody()->close();
-			throw new HttpError('The server did not accept the WebSocket handshake , status '.$response->getStatus(),$response->getStatus(),null,false,$response);
-		}
-		$chosen = $response->getHeader('sec-websocket-protocol');
-		if(is_null($chosen) === false and in_array($chosen,$protocols,true) === false){
-			call_user_func($response->info['release']);
-			throw new HttpError('The server selected a WebSocket protocol that was not offered');
-		}
-		$connection->timeout = -1;
-		return new WebSocket($connection,true,$chosen,$maxMessageSize,$response->info['release']);
+		return WebSocket::connect($uri,$protocols,$headers,$cancellation,$timeout,$maxMessageSize,$this);
 	}
 	public function getCookieJar() : ? CookieJar {
 		return $this->jar;

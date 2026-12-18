@@ -8,8 +8,6 @@ use Tak\Asyncio\Loop;
 
 use Tak\Asyncio\Cancellation;
 
-use Tak\Asyncio\Sync\Mutex;
-
 use Tak\Asyncio\Promise\DeferredFuture;
 
 use Tak\Asyncio\Database\MongoDB\Bson;
@@ -32,28 +30,14 @@ use Tak\Asyncio\Database\Errors\CancelledError;
 
 use Tak\Asyncio\Database\Errors\UnsupportedError;
 
-final class MongoDB implements Connection {
+final class MongoDB extends Pipeline {
 	private const int OP_MSG = 2013;
 	public const array SEQUENCES = array('insert'=>'documents','update'=>'updates','delete'=>'deletes');
 
-	private Config $config;
-	private Stream $stream;
-	private Mutex $mutex;
 	private array $pending = array();
-	private bool $reading = false;
-	private bool $closed = false;
 	private int $request = 0;
 	private array $server = array();
 
-	public function __construct(Config | string $config){
-		$this->config = is_string($config) ? Config::parse($config) : $config;
-		$this->stream = new Stream($this->config);
-		$this->mutex = new Mutex;
-	}
-	public function connect(? Cancellation $cancellation = null) : void {
-		$this->closed = false;
-		$this->ready();
-	}
 	public function command(array | object $command,? string $database = null,? Cancellation $cancellation = null) : array {
 		$this->ready();
 		$command = is_object($command) ? get_object_vars($command) : $command;
@@ -151,39 +135,10 @@ final class MongoDB implements Connection {
 		$this->ready();
 		return intval($this->server[$name] ?? $default);
 	}
-	public function isAlive() : bool {
-		return $this->stream->isAlive();
-	}
-	public function isClosed() : bool {
-		return $this->closed or $this->stream->isClosed();
-	}
 	public function isIdle() : bool {
 		return $this->stream->isClosed() === false;
 	}
-	public function close() : void {
-		$this->closed = true;
-		$this->fail(new ConnectionError('The connection is closed'));
-	}
-	public function getConfig() : Config {
-		return $this->config;
-	}
-	private function ready() : void {
-		if($this->reading or $this->stream->isAlive()){
-			return;
-		}
-		$lock = $this->mutex->acquire();
-		try {
-			if($this->stream->isAlive() === false){
-				if($this->closed){
-					throw new ConnectionError('The connection is closed');
-				}
-				$this->establish();
-			}
-		} finally {
-			$lock->release();
-		}
-	}
-	private function establish() : void {
+	protected function establish() : void {
 		$this->fail(new ConnectionError('The connection was lost'));
 		$this->stream->connect();
 		try {
@@ -306,7 +261,7 @@ final class MongoDB implements Connection {
 		}
 		return array($header['response'],$reply);
 	}
-	private function fail(\Throwable $error) : void {
+	protected function fail(\Throwable $error) : void {
 		$this->stream->close();
 		$pending = $this->pending;
 		$this->pending = array();

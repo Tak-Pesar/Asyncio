@@ -6,15 +6,13 @@ namespace Tak\Asyncio\Process;
 
 use Tak\Asyncio\Loop;
 
-use Tak\Asyncio\TaskState;
-
 use Tak\Asyncio\Cancellation;
 
 use Tak\Asyncio\Errors\ClosedError;
 
 use Tak\Asyncio\Errors\TimeoutError;
 
-use Tak\Asyncio\Errors\CancelledError;
+use function Tak\Asyncio\watch;
 
 final class Stream implements \IteratorAggregate {
 	public const int CHUNK_SIZE = 1 << 16;
@@ -189,32 +187,7 @@ final class Stream implements \IteratorAggregate {
 		return $remaining;
 	}
 	private function wait(bool $readable,float $timeout,? Cancellation $cancellation) : void {
-		$cancellation = TaskState::cancellation($cancellation);
-		$cancellation?->throwIfCancelled();
-		$suspension = Loop::getSuspension();
-		$callback = static function(string $id) use($suspension) : void {
-			Loop::cancel($id);
-			$suspension->resume();
-		};
-		$id = $readable ? Loop::onReadable($this->resource,$callback) : Loop::onWritable($this->resource,$callback);
-		$this->referenced || Loop::unreference($id);
-		$this->pending[$id] = static function(? \Throwable $exception = null) use($suspension,$id) : void {
-			Loop::cancel($id);
-			$suspension->throw(is_null($exception) ? new CancelledError('The stream operation was cancelled') : $exception);
-		};
-		$timer = $timeout > 0 ? Loop::delay($timeout,static function() use($suspension,$id) : void {
-			Loop::cancel($id);
-			$suspension->throw(new TimeoutError('Operation timed out'));
-		}) : null;
-		$cancel = $cancellation?->subscribe($this->pending[$id]);
-		try {
-			$suspension->suspend();
-		} finally {
-			unset($this->pending[$id]);
-			Loop::cancel($id);
-			is_null($timer) || Loop::cancel($timer);
-			$cancellation?->unsubscribe($cancel);
-		}
+		watch($this->resource,$readable,$this->pending,$timeout,$cancellation,referenced : $this->referenced);
 	}
 	public function __destruct(){
 		$this->close();

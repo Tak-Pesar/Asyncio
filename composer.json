@@ -1,6 +1,6 @@
 {
     "name": "taknone/asyncio",
-    "license": "MIT",
+    "license": "GPL-3.0-or-later",
     "description": "A high-performance async framework for PHP supporting Swoole and Revolt loops with native sockets , DNS , HTTP , processes , databases and messaging",
     "type": "library",
     "keywords": [

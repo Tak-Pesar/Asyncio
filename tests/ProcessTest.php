@@ -205,6 +205,17 @@ test('process : streams stdin and stdout incrementally without blocking the loop
 	same(0,$process->wait());
 });
 
+test('process : the standard streams of a script write every prompt once',function() : void {
+	DIRECTORY_SEPARATOR === chr(47) || skip('Pipes can not be watched on this platform');
+	$command = array(PHP_BINARY,'-d','display_errors=stderr');
+	if(Loop::name() === 'Swoole' and run(php('echo intval(extension_loaded("swoole"));'))->stdout !== '1'){
+		array_push($command,'-d','extension='.(getenv('ASYNCIO_SWOOLE') ?: 'swoole'));
+	}
+	array_push($command,__DIR__.DIRECTORY_SEPARATOR.'fixtures'.DIRECTORY_SEPARATOR.'prompt.php',Loop::name());
+	$result = run($command,input : 'abc'.PHP_EOL,sockets : false);
+	same(array(0,strval(null),'first : second : third : cba'.PHP_EOL),array($result->code,$result->stderr,$result->stdout));
+});
+
 test('process : terminates , signals , times out and cancels processes',function() : void {
 	DIRECTORY_SEPARATOR === chr(47) || skip('Signals are not available on this platform');
 	$process = start(array('sleep','30'));

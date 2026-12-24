@@ -28,53 +28,44 @@ final class ResourceStream implements Resource {
 			default => false
 		};
 	}
-	public function read(? int $length = null,? Cancellation $cancellation = null) : ? string {
-		$buffer = strval(null);
+	private function wait(bool $readable,? Cancellation $cancellation) : void {
 		$cancellation?->throwIfCancelled();
 		$suspension = Loop::getSuspension();
-		$useSingleRead = boolval(is_null($length) and $this->shouldUseSingleRead($this->fp));
-		$watcher = Loop::onReadable($this->fp,static function(string $id,mixed $fp) use($suspension,$useSingleRead,&$buffer,$length) : void {
-			$limit = is_null($length) ? self::CHUNK_SIZE : min(self::CHUNK_SIZE,$length - strlen($buffer));
-			$chunk = ($limit > 0 ? fread($fp,$limit) : false);
-			$buffer .= $chunk;
-			if($chunk === false || $chunk === strval(null) || $useSingleRead || (is_null($length) === false and strlen($buffer) >= $length)){
-				Loop::cancel($id);
-				$suspension->resume(strlen($buffer) > 0 ? $buffer : null);
-			}
-		});
+		$callback = static function(string $id) use($suspension) : void {
+			Loop::cancel($id);
+			$suspension->resume();
+		};
+		$watcher = $readable ? Loop::onReadable($this->fp,$callback) : Loop::onWritable($this->fp,$callback);
 		$id = $cancellation?->subscribe(static function(? \Throwable $exception) use($suspension,$watcher) : void {
 			Loop::cancel($watcher);
 			$suspension->throw(is_null($exception) ? new \LogicException('Awaiting was cancelled') : $exception);
 		});
 		try {
-			return $suspension->suspend();
+			$suspension->suspend();
 		} finally {
 			$cancellation?->unsubscribe($id);
 		}
 	}
-	public function write(string $content,? Cancellation $cancellation = null) : ? int {
+	public function read(? int $length = null,? Cancellation $cancellation = null) : ? string {
 		$buffer = strval(null);
+		$useSingleRead = boolval(is_null($length) and $this->shouldUseSingleRead($this->fp));
+		do {
+			$this->wait(true,$cancellation);
+			$limit = is_null($length) ? self::CHUNK_SIZE : min(self::CHUNK_SIZE,$length - strlen($buffer));
+			$chunk = ($limit > 0 ? fread($this->fp,$limit) : false);
+			$buffer .= $chunk;
+		} while($chunk !== false and $chunk !== strval(null) and $useSingleRead === false and (is_null($length) or strlen($buffer) < $length));
+		return strlen($buffer) > 0 ? $buffer : null;
+	}
+	public function write(string $content,? Cancellation $cancellation = null) : ? int {
 		$written = 0;
 		$length = strlen($content);
-		$cancellation?->throwIfCancelled();
-		$suspension = Loop::getSuspension();
-		$watcher = Loop::onWritable($this->fp,static function(string $id,mixed $fp) use($suspension,$content,&$written,$length) : void {
-			$result = fwrite($fp,substr($content,$written,self::CHUNK_SIZE));
+		do {
+			$this->wait(false,$cancellation);
+			$result = fwrite($this->fp,substr($content,$written,self::CHUNK_SIZE));
 			$written += intval($result);
-			if($result === false || $written >= $length){
-				Loop::cancel($id);
-				$suspension->resume(empty($written) === false ? $written : null);
-			}
-		});
-		$id = $cancellation?->subscribe(static function(? \Throwable $exception) use($suspension,$watcher) : void {
-			Loop::cancel($watcher);
-			$suspension->throw(is_null($exception) ? new \LogicException('Awaiting was cancelled') : $exception);
-		});
-		try {
-			return $suspension->suspend();
-		} finally {
-			$cancellation?->unsubscribe($id);
-		}
+		} while($result !== false and $written < $length);
+		return empty($written) === false ? $written : null;
 	}
 	public function tell() : int | false {
 		return async(fn() : int | false => ftell($this->fp))->await();

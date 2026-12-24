@@ -44,7 +44,7 @@ final class Mqtt extends Session {
 	private ? string $pinger = null;
 	private Waiters $slots;
 
-	public function __construct(string | array $servers = 'mqtt://127.0.0.1:1883',private int $version = 5,private ? string $clientId = null,private bool $cleanSession = true,private int $keepAlive = 60,private ? string $user = null,private ? string $password = null,private ? array $will = null,private int $sessionExpiry = 0,private int $receiveMaximum = 1024,private int $maxInflight = 1024,private int $maxPacketSize = 0,private float $ackTimeout = 30,private array $properties = array(),private int $maxOrphans = 1024,? Connector $connector = null,? TlsContext $tls = null,float $connectTimeout = 10,bool $reconnect = true,int $maxReconnects = -1,float $reconnectDelay = 0.25,float $maxReconnectDelay = 15){
+	public function __construct(string | array $servers = 'mqtt://127.0.0.1:1883',private int $version = 5,private ? string $clientId = null,private bool $cleanSession = true,private int $keepAlive = 60,private ? string $user = null,private ? string $password = null,private ? array $will = null,private int $sessionExpiry = 0,private int $receiveMaximum = 1024,private ? int $maxInflight = null,private int $maxPacketSize = 0,private float $ackTimeout = 30,private array $properties = array(),private int $maxOrphans = 1024,? Connector $connector = null,? TlsContext $tls = null,float $connectTimeout = 10,bool $reconnect = true,int $maxReconnects = -1,float $reconnectDelay = 0.25,float $maxReconnectDelay = 15){
 		parent::__construct($servers,$connector,$tls,$connectTimeout,$reconnect,$maxReconnects,$reconnectDelay,$maxReconnectDelay);
 		if(in_array($version,array(4,5),true) === false){
 			throw new MessagingError('The protocol version must be 4 for MQTT 3.1.1 or 5 for MQTT 5.0');
@@ -53,6 +53,7 @@ final class Mqtt extends Session {
 			throw new MessagingError('A persistent session needs a client identifier');
 		}
 		$this->clientId ??= 'asyncio-'.bin2hex(random_bytes(8));
+		$this->maxInflight ??= $version === 5 ? 1024 : 20;
 		$this->slots = new Waiters();
 		$this->counters += array('acknowledged'=>0,'retransmitted'=>0);
 	}

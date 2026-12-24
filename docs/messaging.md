@@ -171,7 +171,7 @@ $mqtt->publish('events','payload',['unit'=>'celsius'],qos : 2,properties : ['mes
 - QoS 0 , 1 and 2 in both directions with the full acknowledgement flows , `publish()` with QoS 1 or 2 returns when the broker confirmed
 - Retained messages , last will , persistent sessions , keep-alive pings , wildcards `+` and `#`
 - MQTT 5 : user properties ( the `headers` ) , reason codes , session and message expiry , receive maximum , maximum packet size , subscription options ( `noLocal` , `retainAsPublished` , `retainHandling` ) , subscription identifiers , topic aliases from the server
-- `maxInflight` bounds the unconfirmed publishes , more wait their turn , the receive maximum of the broker is honoured
+- `maxInflight` bounds the unconfirmed publishes , more wait their turn , the receive maximum of the broker is honoured. It is `1024` by default and `20` on MQTT 3.1.1 , where the broker can not announce its limit and Mosquitto silently drops what goes over it
 - After a reconnect the QoS 1 and 2 publishes that were not confirmed yet are sent again with the duplicate flag , and the subscriptions are sent again when the broker kept no session
 - `manualAck : true` on a subscription delays the acknowledgement until `$message->ack()`
 - Messages of a resumed session that arrive before the code subscribed again are kept , up to `maxOrphans` , and handed to the next matching `subscribe()` , the event `unhandled` reports them

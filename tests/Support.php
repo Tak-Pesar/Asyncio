@@ -10,9 +10,13 @@ use Tak\Asyncio\Socket\StreamSocket;
 
 use Tak\Asyncio\Database\Config;
 
+use Tak\Asyncio\Process\Result;
+
 use function Tak\Asyncio\async;
 
 use function Tak\Asyncio\delay;
+
+use function Tak\Asyncio\Process\run;
 
 use function Tak\Asyncio\Socket\listen;
 
@@ -247,6 +251,17 @@ function memory(callable $callback) : int {
 	memory_reset_peak_usage();
 	$callback();
 	return memory_get_peak_usage() - $before;
+}
+
+function script(string $scenario,array $arguments = array(),mixed ...$options) : Result {
+	static $extension = null;
+	$command = array(PHP_BINARY,'-d','display_errors=stderr');
+	if(Loop::name() === 'Swoole'){
+		$extension ??= run(array(PHP_BINARY,'-r','echo intval(extension_loaded("swoole"));'))->stdout === '1' ? false : (getenv('ASYNCIO_SWOOLE') ?: 'swoole');
+		$extension === false || array_push($command,'-d','extension='.$extension);
+	}
+	array_push($command,__DIR__.DIRECTORY_SEPARATOR.'fixtures'.DIRECTORY_SEPARATOR.'loop.php',Loop::name(),$scenario,...$arguments);
+	return run($command,...$options + array('timeout'=>20));
 }
 
 ?>

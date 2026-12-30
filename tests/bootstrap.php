@@ -12,7 +12,7 @@ spl_autoload_register(static function(string $class) use($root,$revolt) : void {
 	foreach(array('Tak\\Asyncio\\'=>$root.'/src','Revolt\\'=>current($revolt)) as $prefix => $folder){
 		if(str_starts_with($class,$prefix) and is_string($folder)){
 			$file = $folder.DIRECTORY_SEPARATOR.str_replace(chr(92),DIRECTORY_SEPARATOR,substr($class,strlen($prefix))).'.php';
-			if(is_file($file)){
+			if(file_exists($file)){
 				require $file;
 			}
 		}

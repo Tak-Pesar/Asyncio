@@ -55,7 +55,7 @@ final class Filesystem implements FileDriver {
 		}
 	}
 	public function read(string $path,? int $length = null) : string {
-		if(Loop::name() === 'Swoole'){
+		if(Loop::name() === 'Swoole' and str_contains($path,'://') === false){
 			$content = System::readFile($path);
 			if($content === false){
 				throw new \Exception('Could not read the file '.$path);
@@ -74,7 +74,7 @@ final class Filesystem implements FileDriver {
 		}
 	}
 	public function write(string $path,string $content) : int {
-		if(Loop::name() === 'Swoole'){
+		if(Loop::name() === 'Swoole' and str_contains($path,'://') === false){
 			$result = System::writeFile($path,$content);
 			if($result === false){
 				throw new \Exception('Could not write to the file '.$path);

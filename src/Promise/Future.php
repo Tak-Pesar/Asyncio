@@ -37,8 +37,11 @@ readonly class Future {
 				$suspension->throw(is_null($exception) ? new CancelledError('Awaiting was cancelled') : $exception);
 			}
 		});
-		$state->suspensions[$key] = $suspension;
 		try {
+			if($state->isComplete){
+				return $this->await();
+			}
+			$state->suspensions[$key] = $suspension;
 			return $suspension->suspend();
 		} finally {
 			unset($state->suspensions[$key]);

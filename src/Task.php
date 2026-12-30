@@ -10,6 +10,8 @@ use Tak\Asyncio\Promise\FutureState;
 
 use Tak\Asyncio\Errors\CancelledError;
 
+use Swoole\ExitException;
+
 readonly class Task extends Future {
 	final public function __construct(FutureState $state,private TaskState $task){
 		parent::__construct($state);
@@ -52,6 +54,9 @@ readonly class Task extends Future {
 				$settled($task,$error,$result);
 			}
 			is_null($error) ? $state->complete($result) : $state->error($error);
+			if($error instanceof ExitException){
+				throw $error;
+			}
 		});
 		return $task;
 	}

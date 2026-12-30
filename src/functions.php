@@ -18,6 +18,8 @@ use Tak\Asyncio\Errors\CancelledError;
 
 use Tak\Asyncio\Errors\CompositeError;
 
+use Swoole\ExitException;
+
 function async(callable $callback,mixed ...$arguments) : Future {
 	$deferred = new DeferredFuture();
 	Loop::queue(static function() use($callback,$arguments,$deferred) : void {
@@ -26,6 +28,9 @@ function async(callable $callback,mixed ...$arguments) : Future {
 			$deferred->complete($result);
 		} catch(\Throwable $error){
 			$deferred->error($error);
+			if($error instanceof ExitException){
+				throw $error;
+			}
 		}
 	});
 	return $deferred->getFuture();

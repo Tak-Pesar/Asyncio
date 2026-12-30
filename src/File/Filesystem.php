@@ -10,6 +10,8 @@ use Tak\Asyncio\FileDriver;
 
 use function Tak\Asyncio\async;
 
+use Swoole\Coroutine;
+
 use Swoole\Coroutine\System;
 
 final class Filesystem implements FileDriver {
@@ -55,7 +57,10 @@ final class Filesystem implements FileDriver {
 		}
 	}
 	public function read(string $path,? int $length = null) : string {
-		if(Loop::name() === 'Swoole'){
+		if($this->native($path)){
+			if(@file_exists($path) === false){
+				throw new \Exception('Could not open file : '.$path);
+			}
 			$content = System::readFile($path);
 			if($content === false){
 				throw new \Exception('Could not read the file '.$path);
@@ -63,7 +68,7 @@ final class Filesystem implements FileDriver {
 			return is_null($length) ? $content : substr($content,0,$length);
 		} else if($fp = @fopen($path,'rb')){
 			@stream_set_blocking($fp,false);
-			$content = is_null($length) ? stream_get_contents($fp) : fread($fp,$length);
+			$content = @stream_get_contents($fp,$length);
 			if($content === false){
 				throw new \Exception('Could not read the file '.$path);
 			}
@@ -74,7 +79,10 @@ final class Filesystem implements FileDriver {
 		}
 	}
 	public function write(string $path,string $content) : int {
-		if(Loop::name() === 'Swoole'){
+		if($this->native($path)){
+			if(@is_dir(dirname($path)) === false or @is_dir($path)){
+				throw new \Exception('Could not open file : '.$path);
+			}
 			$result = System::writeFile($path,$content);
 			if($result === false){
 				throw new \Exception('Could not write to the file '.$path);
@@ -85,7 +93,7 @@ final class Filesystem implements FileDriver {
 			$length = strlen($content);
 			$written = 0;
 			while($written < $length){
-				$result = fwrite($fp,substr($content,$written));
+				$result = @fwrite($fp,substr($content,$written));
 				if($result === false){
 					throw new \Exception('Could not write to the file '.$path);
 				}
@@ -101,13 +109,13 @@ final class Filesystem implements FileDriver {
 		}
 	}
 	public function exists(string $path) : bool {
-		return async(@file_exists(...),$path)->await();
+		return $this->run(static fn() : bool => @file_exists($path));
 	}
 	public function delete(string $path) : bool {
-		return async(@unlink(...),$path)->await();
+		return $this->run(static fn() : bool => @unlink($path));
 	}
 	public function mkdir(string $path,int $permissions = 0777,bool $recursive = true) : bool {
-		return async(@mkdir(...),$path,$permissions,$recursive)->await();
+		return $this->run(static fn() : bool => @mkdir($path,$permissions,$recursive));
 	}
 	public function rmdir(string $path) : bool {
 		if($this->isDirectory($path)){
@@ -121,35 +129,45 @@ final class Filesystem implements FileDriver {
 				}
 			}
 		}
-		return async(@rmdir(...),$path)->await();
+		return $this->run(static fn() : bool => @rmdir($path));
 	}
 	public function move(string $from,string $to) : bool {
-		return async(@rename(...),$from,$to)->await();
+		return $this->run(static fn() : bool => @rename($from,$to));
 	}
 	public function size(string $path) : int {
-		$size = async(@filesize(...),$path)->await();
+		$size = $this->run(static fn() : int | false => @filesize($path));
 		if($size === false){
 			throw new \Exception('Could not determine file size : '.$path);
 		}
 		return $size;
 	}
 	public function touch(string $path,? int $mtime = null,? int $atime = null) : bool {
-		return async(@touch(...),$path,$mtime,$atime)->await();
+		return $this->run(static fn() : bool => @\touch($path,$mtime,$atime));
 	}
 	public function isFile(string $path) : bool {
-		return async(@is_file(...),$path)->await();
+		return $this->run(static fn() : bool => @is_file($path));
 	}
 	public function isDirectory(string $path) : bool {
-		return async(@is_dir(...),$path)->await();
+		return $this->run(static fn() : bool => @is_dir($path));
 	}
 	public function listFiles(string $path,int $sorting_order = SCANDIR_SORT_ASCENDING) : array {
-		return async(static function() use($path,$sorting_order) : array {
+		return $this->run(static function() use($path,$sorting_order) : array {
 			if($files = @scandir($path,$sorting_order)){
 				return array_values(array_diff($files,array('.','..')));
 			} else {
 				throw new \Exception('Failed to list directory : '.$path);
 			}
-		})->await();
+		});
+	}
+	private function native(string $path) : bool {
+		return Loop::name() === 'Swoole' and Coroutine::getCid() > 0 and str_contains($path,'://') === false;
+	}
+	private function run(\Closure $operation) : mixed {
+		if(Loop::name() === 'Swoole' and Coroutine::getCid() < 0){
+			return $operation();
+		} else {
+			return async($operation)->await();
+		}
 	}
 }
 

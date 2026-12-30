@@ -342,6 +342,51 @@ test('socket : buffered connection frames lines and blocks , keeps writers apart
 	$socket->close();
 });
 
+test('socket : a closed socket answers false , a stalled write times out and no timeout waits until it is cancelled',function() : void {
+	foreach(array(false,true) as $portable){
+		$name = $portable ? 'portable' : 'default';
+		$server = new StreamSocket(AF_INET,SOCK_STREAM,SOL_TCP,$portable);
+		truthy($server->bind('127.0.0.1',0) and $server->listen(),'The '.$name.' server did not start');
+		$port = $server->getSockName()['port'];
+		same(false,$server->getPeerName(),'A listening socket has no peer');
+		$client = new StreamSocket(AF_INET,SOCK_STREAM,SOL_TCP,$portable);
+		same($portable or Loop::name() !== 'Swoole',$client->isPortable());
+		truthy($client->connect('127.0.0.1',$port,2));
+		$peer = $server->accept(2);
+		truthy($peer instanceof StreamSocket,'The '.$name.' server did not accept after a call that failed');
+		foreach(array(0,-1) as $timeout){
+			foreach(array('accept'=>fn(DeferredCancellation $cancellation) : mixed => $server->accept($timeout,$cancellation),'read'=>fn(DeferredCancellation $cancellation) : mixed => $peer->read(null,$timeout,0,$cancellation)) as $operation => $wait){
+				$cancellation = new DeferredCancellation;
+				Loop::delay(0.12,fn() => $cancellation->cancel());
+				$started = microtime(true);
+				throws(CancelledError::class,fn() : mixed => $wait($cancellation));
+				$waited = microtime(true) - $started;
+				truthy($waited >= 0.1 and $waited < 1.5,'The '.$name.' '.$operation.' with the timeout '.$timeout.' waited '.$waited.' seconds');
+			}
+		}
+		same(5,$client->write('hello',0));
+		same('hello',$peer->read(null,0));
+		same(0,$client->write(strval(null)));
+		$started = microtime(true);
+		throws(TimeoutError::class,fn() : mixed => $client->write(str_repeat('x',64 << 20),0.2),'Operation timed out');
+		truthy(microtime(true) - $started < 2,'The '.$name.' write did not stop at its timeout');
+		same(true,$client->close());
+		same(false,$client->close());
+		same(array(true,false),array($client->isClosed(),$client->isOpen()));
+		same(array_fill(0,10,false),array($client->connect('127.0.0.1',$port,1),$client->accept(1),$client->read(null,1),$client->write('x',1),$client->getPeerName(),$client->getSockName(),$client->setOption(SO_KEEPALIVE,1),$client->getOption(SO_KEEPALIVE),$client->bind('127.0.0.1',0),$client->listen()),'A closed '.$name.' socket did not answer false');
+		$datagram = new StreamSocket(AF_INET,SOCK_DGRAM,SOL_UDP,$portable);
+		truthy($datagram->bind('127.0.0.1',0));
+		$datagram->close();
+		same(array(false,false),array($datagram->sendTo('x','127.0.0.1',$port,1),$datagram->receiveFrom(10,1)));
+		$peer->close();
+		$server->close();
+		same(false,$server->accept(1),'A closed '.$name.' server still accepts');
+		throws(\RuntimeException::class,fn() : object => new StreamSocket(AF_INET,SOCK_STREAM,250,$portable),'Could not create the socket');
+		throws(\RuntimeException::class,fn() : object => new StreamSocket(12345,SOCK_STREAM,SOL_TCP,$portable),'Could not create the socket');
+		throws(\RuntimeException::class,fn() : object => new StreamSocket(AF_INET,999,SOL_TCP,$portable),'Could not create the socket');
+	}
+});
+
 test('tls : verifies certificates and host names and reports the negotiated session',function() : void {
 	$files = certificates();
 	$server = tlsServer(function(StreamSocket $client) : void {

@@ -331,6 +331,12 @@ echo Loop::name() , PHP_EOL;
 
 `Loop` forwards to the active `Driver` : `sleep()` , `delay()` , `repeat()` , `defer()` , `queue()` , `onReadable()` , `onWritable()` , `onSignal()` , `cancel()` , `reference()` , `unreference()` , `isReferenced()` , `setErrorHandler()` , `getSuspension()` and `run()`
 
+- `exit()` inside a task , a timer or any other callback ends the script with its status on both drivers and the shutdown functions still run
+- What a callback throws goes to the handler of `Loop::setErrorHandler()` and the loop goes on , without a handler it ends the script
+- `Loop::run()` returns when nothing referenced is left and can be called again , on Swoole a call inside a task waits there until the other tasks are done
+- A delay that is longer than the loop can count , `INF` included , never fires and can still be cancelled
+- `Loop::cancel()` accepts an id that already fired or was cancelled and does nothing then
+
 The driver is Swoole when the extension is loaded in the CLI and Revolt otherwise. `Loop::set('revolt')` , `Loop::set('swoole')` or the environment variable `ASYNCIO_DRIVER` pick one explicitly , `Loop::set()` must be called before anything else uses the loop and throws a `LogicException` afterwards
 
 * * *

@@ -20,6 +20,8 @@ The suite needs no test framework and no network , `tests/run.php` is the whole 
 | File | What it covers |
 |------------|------------|
 | `tests/ConcurrencyTest.php` | futures , tasks , cancellation , task groups , combinators , flows and the `Sync` primitives |
+| `tests/LoopTest.php` | timers , queued and deferred callbacks , stream and signal watchers , suspensions , `exit` , the error handler and running the loop more than once |
+| `tests/FileTest.php` | the file helpers on plain paths , stream wrappers and phar archives , inside and outside of a task |
 | `tests/SocketTest.php` | TCP , UDP , unix sockets , TLS , the server , buffered connections , proxies , the connector and the pool |
 | `tests/DnsTest.php` | the resolver , the wire format , caching , search domains , TCP fallback , DNS over TLS and DNSSEC |
 | `tests/HttpTest.php` | the HTTP client and server , HPACK , HTTP/2 , cookies , authentication , multipart , the router , middleware and WebSocket |

@@ -65,7 +65,7 @@ final class TlsContext {
 		return is_null($this->peerName) === false and filter_var($this->peerName,FILTER_VALIDATE_IP) !== false;
 	}
 	public function requiresStream(bool $server = false) : bool {
-		return boolval($server or $this->alpn or $this->sniCertificates or $this->fingerprint or $this->capturePeer or ($this->verifyPeerName and $this->isAddress()));
+		return boolval($server or $this->alpn or $this->sniCertificates or $this->fingerprint or $this->capturePeer or ($this->verifyPeerName and $this->isAddress()) or (extension_loaded('swoole') and defined('SWOOLE_SSL') === false));
 	}
 	public function getCryptoMethod(bool $server = false) : int {
 		$versions = array(

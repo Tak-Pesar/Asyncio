@@ -14,6 +14,8 @@ use function Tak\Asyncio\spawn;
 
 use function Tak\Asyncio\delay;
 
+use function Tak\Asyncio\Process\run;
+
 use function Tak\Asyncio\File\read;
 
 use function Tak\Asyncio\File\write;
@@ -319,6 +321,20 @@ $scenarios = array(
 			posix_kill(getmypid(),Process::SIGTERM);
 			delay(0.5);
 			echo 'alive ';
+		});
+		Loop::run();
+	},
+	'limits'=>static function(string $rounds) : void {
+		$started = microtime(true);
+		while(microtime(true) - $started < 1.2){
+			hash('sha256',strval($started));
+		}
+		Loop::queue(static function() use($rounds) : void {
+			$seen = array();
+			for($i = 0;$i < intval($rounds);$i++){
+				$seen []= trim(run(array('sh','-c','ulimit -S -t'),limits : array('cpu'=>1))->stdout);
+			}
+			echo json_encode(array(array_count_values($seen),posix_getrlimit()['soft cpu']));
 		});
 		Loop::run();
 	},

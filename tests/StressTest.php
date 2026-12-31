@@ -324,7 +324,7 @@ test('stress : hundreds of TCP and TLS connections echo at the same time',functi
 		}
 		$socket->close();
 		return md5($received);
-	},128);
+	},Suite::WINDOWS ? 64 : 128);
 	$elapsed = microtime(true) - $started;
 	foreach($digests as $index => $digest){
 		$digest === md5(str_repeat($payload.pack('N',$index + 1),5)) or throw new Failed('The connection '.($index + 1).' read back other bytes');

@@ -60,7 +60,7 @@ final class Process {
 	private function __construct(private array $command){
 		$this->waiters = new Waiters();
 	}
-	public static function start(array $command,? string $cwd = null,? array $env = null,bool $inherit = true,mixed $stdin = 'pipe',mixed $stdout = 'pipe',mixed $stderr = 'pipe',bool $merge = false,array $limits = array(),float $timeout = 0,float $grace = 5,bool $tree = false,? Cancellation $cancellation = null,? bool $sockets = null,? bool $files = null) : self {
+	public static function start(array $command,? string $cwd = null,? array $env = null,bool $inherit = true,mixed $stdin = 'pipe',mixed $stdout = 'pipe',mixed $stderr = 'pipe',bool $merge = false,array $limits = array(),float $timeout = 0,float $grace = 5,bool $tree = false,? Cancellation $cancellation = null,? bool $sockets = null,? bool $files = null,bool $verbatim = false) : self {
 		$command = array_map(strval(...),array_values($command));
 		if(empty($command) or $command[0] === strval(null)){
 			throw new ProcessError('The command is empty');
@@ -100,7 +100,11 @@ final class Process {
 			$env = array_map(strval(...),$inherit ? array_merge(getenv(),$env) : $env);
 		}
 		$process = new self($command);
-		$restore = self::limit($limits);
+		$arguments = $command;
+		$restore = self::limit($limits,$arguments);
+		if($verbatim and $windows){
+			$arguments = implode(chr(32),array(chr(34).$command[0].chr(34),...array_slice($command,1)));
+		}
 		$pipes = array();
 		$message = null;
 		set_error_handler(static function(int $level,string $text) use(& $message) : bool {
@@ -108,8 +112,8 @@ final class Process {
 			return true;
 		});
 		try {
-			$handle = self::native(static function() use($command,$spec,& $pipes,$cwd,$env) : mixed {
-				return proc_open($command,$spec,$pipes,$cwd,$env,array('bypass_shell'=>true,'suppress_errors'=>true));
+			$handle = self::native(static function() use($arguments,$spec,& $pipes,$cwd,$env) : mixed {
+				return proc_open($arguments,$spec,$pipes,$cwd,$env,array('bypass_shell'=>true,'suppress_errors'=>true));
 			});
 		} finally {
 			restore_error_handler();
@@ -162,7 +166,7 @@ final class Process {
 	}
 	public static function shell(string $line,mixed ...$options) : self {
 		if(DIRECTORY_SEPARATOR === chr(92)){
-			return self::start(array(getenv('COMSPEC') ?: 'cmd.exe','/D','/C',$line),...$options);
+			return self::start(array(getenv('COMSPEC') ?: 'cmd.exe','/D','/S','/C',chr(34).$line.chr(34)),...$options + array('verbatim'=>true));
 		} else {
 			return self::start(array(is_file('/bin/sh') ? '/bin/sh' : 'sh','-c',$line),...$options);
 		}
@@ -424,7 +428,7 @@ final class Process {
 		}
 		$this->stdin?->close();
 	}
-	private static function limit(array $limits) : array {
+	private static function limit(array $limits,array & $command) : array {
 		$restore = array();
 		if(empty($limits)){
 			return $restore;
@@ -432,19 +436,23 @@ final class Process {
 		if(function_exists('posix_setrlimit') === false){
 			throw new ProcessError('Resource limits need the posix extension');
 		}
+		$shell = file_exists('/bin/sh') ? '/bin/sh' : 'sh';
 		foreach($limits as $name => $value){
 			$resource = defined(self::LIMITS[$name] ?? 'POSIX_RLIMIT_UNKNOWN') ? constant(self::LIMITS[$name]) : throw new ProcessError('The resource limit '.$name.' is not supported here');
 			list($soft,$hard) = array_values(posix_getrlimit($resource));
 			$soft = is_int($soft) ? $soft : POSIX_RLIMIT_INFINITY;
 			$hard = is_int($hard) ? $hard : POSIX_RLIMIT_INFINITY;
 			$wanted = ($hard === POSIX_RLIMIT_INFINITY or $hard < 0) ? intval($value) : min(intval($value),$hard);
-			if(posix_setrlimit($resource,$wanted,$hard) === false){
+			if($name === 'cpu'){
+				$command = array($shell,'-c','ulimit -S -t '.($wanted < 0 ? 'unlimited' : $wanted).' && exec "$@"','sh',...$command);
+			} else if(posix_setrlimit($resource,$wanted,$hard) === false){
 				foreach($restore as $previous => list($before,$maximum)){
 					posix_setrlimit($previous,$before,$maximum);
 				}
 				throw new ProcessError('The resource limit '.$name.' could not be applied : '.posix_strerror(posix_get_last_error()));
+			} else {
+				$restore[$resource] = array($soft,$hard);
 			}
-			$restore[$resource] = array($soft,$hard);
 		}
 		return $restore;
 	}

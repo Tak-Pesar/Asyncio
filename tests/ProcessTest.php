@@ -125,6 +125,11 @@ test('process : runs commands without a shell and collects output , errors and e
 		truthy(str_ends_with(strval(Process::find('sh')),'/sh'));
 		$process = shell('printf "%s" "$ASYNCIO_SAMPLE" | tr a-z A-Z ; exit 7',env : array('ASYNCIO_SAMPLE'=>'piped'));
 		same(array('PIPED',7),array($process->getStdout()->readAll(),$process->wait()));
+	} else {
+		truthy(str_ends_with(strtolower(strval(Process::find('cmd'))),'cmd.exe'));
+		$process = shell('echo %ASYNCIO_SAMPLE%| findstr piped& exit 7',env : array('ASYNCIO_SAMPLE'=>'piped'));
+		same(array('piped',7),array(trim($process->getStdout()->readAll()),$process->wait()));
+		same('3',run(array(PHP_BINARY,'-r','"echo 1 + 2;"'),verbatim : true)->stdout);
 	}
 });
 
@@ -285,6 +290,44 @@ test('process : terminates , signals , times out and cancels processes',function
 	}
 });
 
+test('process : stops , times out and cancels processes on every platform',function() : void {
+	$sleeper = php('echo "ready",PHP_EOL; sleep(30);');
+	$process = start($sleeper);
+	same('ready',$process->getStdout()->readLine());
+	truthy($process->isRunning() and alive($process->getPid()));
+	$started = microtime(true);
+	$code = $process->terminate(2);
+	truthy($code !== 0 and microtime(true) - $started < 5,'The process ended with the code '.$code.' after '.round(microtime(true) - $started,3).' seconds');
+	same(array($code,false,false),array($process->getExitCode(),$process->isRunning(),alive($process->getPid())));
+	same(array(false,$code),array($process->signal(Process::SIGTERM),$process->wait()));
+	$process = start($sleeper);
+	$process->kill();
+	truthy($process->wait() !== 0 and $process->isRunning() === false);
+	$started = microtime(true);
+	throws(TimeoutError::class,fn() : Result => run($sleeper,timeout : 0.2,grace : 0.5),'did not finish within 0.2 seconds');
+	truthy(microtime(true) - $started < 5);
+	$process = start($sleeper,timeout : 0.15);
+	throws(TimeoutError::class,fn() : int => $process->wait());
+	same(false,$process->isRunning());
+	$cancellation = new DeferredCancellation();
+	$process = start($sleeper,cancellation : $cancellation);
+	Loop::delay(0.1,static fn() : null => $cancellation->cancel());
+	throws(CancelledError::class,fn() : int => $process->wait(),'cancelled');
+	same(false,alive($process->getPid()));
+	$cancelled = new DeferredCancellation();
+	$cancelled->cancel();
+	throws(CancelledError::class,fn() : Process => start($sleeper,cancellation : $cancelled));
+	$task = spawn(fn() : Result => run($sleeper));
+	delay(0.15);
+	$task->cancel();
+	throws(CancelledError::class,fn() : mixed => $task->await());
+	$process = start($sleeper);
+	same('ready',$process->getStdout()->readLine());
+	$pid = $process->getPid();
+	unset($process);
+	eventually(fn() : bool => alive($pid) === false,5,'Dropping the process object stops the process');
+});
+
 test('process : applies resource limits and reports its capabilities',function() : void {
 	$capabilities = Process::capabilities();
 	same(array('pipes','sockets','signals','limits','tree','groups','pty'),array_keys($capabilities));
@@ -302,6 +345,14 @@ test('process : applies resource limits and reports its capabilities',function()
 	truthy($result->code !== 0 or intval($result->stdout) <= 4096,'The file size limit is enforced');
 	$result = run(php('$started = microtime(true); while(microtime(true) - $started < 10){ } echo "survived";'),limits : array('cpu'=>1),timeout : 15);
 	truthy($result->stdout !== 'survived' and $result->code !== 0,'The CPU limit stops the process');
+	same($before,posix_getrlimit(),'The limits of the parent are restored');
+	$process = start(php('echo getmypid(); usleep(300000);'),limits : array('cpu'=>5,'files'=>64));
+	same(strval($process->getPid()),$process->getStdout()->readAll(),'A limited process is not the command itself');
+	same(0,$process->wait());
+	$result = run(php('echo json_encode(array_slice($argv,1));','a b','it\'s','"q"','$HOME','*',strval(null)),limits : array('cpu'=>5));
+	same(array('a b','it\'s','"q"','$HOME','*',strval(null)),$result->json(),'The arguments of a limited process changed');
+	$result = script('limits',array('200'),timeout : 60);
+	same(array(strval(null),0,array(array('1'=>200),$before['soft cpu'])),array($result->stderr,$result->code,$result->json()),'A CPU limit of a child reached the process that started it');
 	throws(ProcessError::class,fn() : Result => run(php('echo 1;'),limits : array('unknown'=>1)),'not supported');
 });
 

@@ -162,7 +162,7 @@ test('process : reads the output through temporary files without losing the last
 
 test('process : streams stdin and stdout incrementally without blocking the loop',function() : void {
 	$stop = ticker($ticks);
-	$process = start(php('while(($line = fgets(STDIN)) !== false){ usleep(60000); echo strrev(trim($line)),PHP_EOL; } fwrite(STDERR,"closing"); exit(4);'));
+	$process = start(php('while(($line = fgets(STDIN)) !== false){ usleep(60000); echo strrev(trim($line)).PHP_EOL; } fwrite(STDERR,"closing"); exit(4);'));
 	truthy($process->getPid() > 0 and $process->isRunning() and alive($process->getPid()));
 	same(PHP_BINARY,$process->getCommand()[0]);
 	foreach(array('abc'=>'cba','hello world'=>'dlrow olleh','x'=>'x') as $line => $expected){

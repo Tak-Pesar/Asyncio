@@ -441,7 +441,7 @@ The short list , every guide has the long one
 - HTTP/3 , QUIC , Brotli , HTTP/2 server push and the `h2c` upgrade are not implemented
 - DNSSEC validates positive answers only
 - TLS 1.0 and 1.1 are refused
-- No pseudo terminals and no process groups for child processes , Windows is untested
+- No pseudo terminals and no process groups for child processes , on Windows only the Revolt loop is available and signals and resource limits are not
 - NATS without NKey / JWT , MQTT without enhanced authentication , Kafka with gzip only and without the idempotent or transactional producer
 - The SQLite engine is cooperative rather than truly non-blocking on Revolt and supports a subset of SQL , the MongoDB driver talks to a single server without sessions or transactions , Redis Cluster and Sentinel are not handled
 

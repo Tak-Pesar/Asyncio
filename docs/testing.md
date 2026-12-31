@@ -28,7 +28,7 @@ The suite needs no test framework and no network , `tests/run.php` is the whole 
 | `tests/ProcessTest.php` | processes , their streams , signals , limits and the worker pool |
 | `tests/MessagingTest.php` | the NATS , MQTT , AMQP and Kafka clients against mock brokers and real brokers |
 | `tests/MySQLTest.php` , `PostgreSQLTest.php` , `RedisTest.php` , `MongoDBTest.php` , `PoolTest.php` | the database drivers against real servers |
-| `tests/SQLiteTest.php` | the SQLite engine , compared with `ext-sqlite3` when it is installed |
+| `tests/SQLiteTest.php` | the SQLite engine , compared with `ext-sqlite3` when it is installed , the text of floats only when that is SQLite 3.53 or newer |
 | `tests/StressTest.php` | thousands of tasks , timers , connections , requests and messages at once |
 
 * * *
@@ -94,6 +94,8 @@ php tests/run.php --exclude=curl,sqlite --repeat=5
 | `ASYNCIO_DRIVER` | Read by the library itself , `revolt` or `swoole` , see [Revolt and Swoole](../README.md#-revolt-and-swoole) |
 
 ### Windows
+
+The `windows` job of `.github/workflows/tests.yml` runs the whole suite on Revolt with PHP 8.4
 
 - A connection to a closed port is refused only after about 2 seconds there , the tests that wait for a refusal give it `Suite::REFUSAL` more seconds
 - Timers are as coarse as the system clock , about 15 ms , the tests that count ticks ask for fewer when `Suite::WINDOWS` is set

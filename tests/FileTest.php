@@ -145,7 +145,11 @@ test('file : missing files and folders fail the same way without a warning',func
 	$directory = folder();
 	$missing = $directory.DIRECTORY_SEPARATOR.'missing';
 	throws(\Exception::class,fn() : string => read($missing),'Could not open file : '.$missing);
-	same(strval(null),read($directory),'A folder reads as an empty string');
+	if(Suite::WINDOWS){
+		throws(\Exception::class,fn() : string => read($directory),'Could not open file');
+	} else {
+		same(strval(null),read($directory),'A folder reads as an empty string');
+	}
 	throws(\Exception::class,fn() : int => write($missing.DIRECTORY_SEPARATOR.'deep'.DIRECTORY_SEPARATOR.'file.txt','x'),'Could not open file');
 	throws(\Exception::class,fn() : int => write($directory,'x'),'Could not open file');
 	throws(\Exception::class,fn() : object => openFile($missing,'rb'),'Could not open file');

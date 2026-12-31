@@ -21,6 +21,8 @@ use Swoole\Runtime;
 use function Tak\Asyncio\watch;
 
 class StreamSocket {
+	private const int AGAIN = PHP_OS_FAMILY === 'Windows' ? SOCKET_EWOULDBLOCK : SOCKET_EAGAIN;
+
 	protected object $socket;
 	private mixed $resource = null;
 	private array $pending = [];
@@ -91,7 +93,7 @@ class StreamSocket {
 		} else {
 			socket_clear_error();
 			while(($client = @socket_accept($this->socket)) === false){
-				if(in_array(socket_last_error(),array(SOCKET_EAGAIN,SOCKET_EWOULDBLOCK,SOCKET_EINTR,0))){
+				if(in_array(socket_last_error(),array(self::AGAIN,SOCKET_EWOULDBLOCK,SOCKET_EINTR,0))){
 					socket_clear_error();
 					$this->wait(true,$timeout,'Accepting connection timed out',$cancellation);
 				} else {
@@ -152,7 +154,7 @@ class StreamSocket {
 				$chunk = ($written === 0 and $total <= 1 << 18) ? $data : substr($data,$written,1 << 18);
 				$result = @socket_send($this->socket,$chunk,strlen($chunk),$flags);
 				if($result === false){
-					if(in_array(socket_last_error($this->socket),array(SOCKET_EAGAIN,SOCKET_EWOULDBLOCK,SOCKET_EINTR,SOCKET_ENOBUFS))){
+					if(in_array(socket_last_error($this->socket),array(self::AGAIN,SOCKET_EWOULDBLOCK,SOCKET_EINTR,SOCKET_ENOBUFS))){
 						$this->wait(false,$timeout,'Writing to socket timed out',$cancellation);
 					} else {
 						break;
@@ -193,7 +195,7 @@ class StreamSocket {
 		} else {
 			$buffer = strval(null);
 			while(($result = @socket_recv($this->socket,$buffer,$limit,is_null($length) ? 0 : $flags)) === false){
-				if(in_array(socket_last_error($this->socket),array(SOCKET_EAGAIN,SOCKET_EWOULDBLOCK,SOCKET_EINTR))){
+				if(in_array(socket_last_error($this->socket),array(self::AGAIN,SOCKET_EWOULDBLOCK,SOCKET_EINTR))){
 					$this->wait(true,$timeout,'Reading from socket timed out',$cancellation);
 				} else {
 					return false;
@@ -214,7 +216,7 @@ class StreamSocket {
 			$result = $this->guard(fn() : mixed => $this->socket->sendto($address,$port,$data),SWOOLE_EVENT_WRITE,$cancellation);
 		} else {
 			while(($result = @socket_sendto($this->socket,$data,strlen($data),0,$address,$port)) === false){
-				if(in_array(socket_last_error($this->socket),array(SOCKET_EAGAIN,SOCKET_EWOULDBLOCK,SOCKET_EINTR,SOCKET_ENOBUFS))){
+				if(in_array(socket_last_error($this->socket),array(self::AGAIN,SOCKET_EWOULDBLOCK,SOCKET_EINTR,SOCKET_ENOBUFS))){
 					$this->wait(false,$timeout,'Sending the datagram timed out',$cancellation);
 				} else {
 					return false;
@@ -248,7 +250,7 @@ class StreamSocket {
 		} else {
 			$buffer = strval(null);
 			while(($result = @socket_recvfrom($this->socket,$buffer,$length,0,$address,$port)) === false){
-				if(in_array(socket_last_error($this->socket),array(SOCKET_EAGAIN,SOCKET_EWOULDBLOCK,SOCKET_EINTR))){
+				if(in_array(socket_last_error($this->socket),array(self::AGAIN,SOCKET_EWOULDBLOCK,SOCKET_EINTR))){
 					$this->wait(true,$timeout,'Receiving the datagram timed out',$cancellation);
 				} else {
 					return false;
@@ -292,7 +294,7 @@ class StreamSocket {
 			$buffer = strval(null);
 			$result = @socket_recv($this->socket,$buffer,1,defined('MSG_DONTWAIT') ? MSG_PEEK | MSG_DONTWAIT : MSG_PEEK);
 			if($result === false){
-				return in_array(socket_last_error($this->socket),array(SOCKET_EAGAIN,SOCKET_EWOULDBLOCK));
+				return in_array(socket_last_error($this->socket),array(self::AGAIN,SOCKET_EWOULDBLOCK));
 			} else {
 				return $result > 0;
 			}

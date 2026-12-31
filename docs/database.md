@@ -416,6 +416,7 @@ $memory = connect('sqlite::memory:');
 - Pager with a bounded page cache , freelist , rollback journal , hot journal recovery after a crash
 - Table and index B-trees with overflow pages , page splits and page reuse
 - Record format with type affinity , files are interchangeable with the native library , both directions pass `PRAGMA integrity_check` of the native library in the tests
+- A float becomes text the way SQLite 3.53 and newer write it , with up to 17 significant digits so that the text reads back as the same float ( `0.1 + 0.2` gives `0.30000000000000004` ). Older versions of the native library stop at 15 digits and give `0.3` there
 - `SELECT` with inner , cross and left joins , `WHERE` , `GROUP BY` , `HAVING` , `ORDER BY` , `DISTINCT` , `LIMIT` / `OFFSET` , aggregates and the common scalar functions
 - `INSERT` ( `OR REPLACE` / `IGNORE` / ... , `ON CONFLICT DO UPDATE` / `DO NOTHING` , `INSERT ... SELECT` ) , `UPDATE` , `DELETE`
 - `CREATE` / `DROP TABLE` , `CREATE` / `DROP INDEX` , `ALTER TABLE ... ADD COLUMN`

@@ -289,12 +289,10 @@ abstract class Record {
 		} else if($value == 0){
 			return '0.0';
 		}
-		list($mantissa,$exponent) = explode(chr(101),sprintf('%.14e',$value));
-		$exponent = intval($exponent);
-		$sign = $mantissa[0] === chr(45) ? chr(45) : strval(null);
-		$digits = rtrim(str_replace(array(chr(45),chr(46)),strval(null),$mantissa),'0');
-		$digits = $digits === strval(null) ? '0' : $digits;
-		if($exponent < -4 or $exponent > 14){
+		list($digits,$exponent) = Decimal::digits($value);
+		$exponent--;
+		$sign = $value < 0 ? chr(45) : strval(null);
+		if($exponent < -4 or $exponent > 16){
 			return $sign.$digits[0].chr(46).(strlen($digits) > 1 ? substr($digits,1) : '0').chr(101).($exponent < 0 ? chr(45) : chr(43)).str_pad(strval(abs($exponent)),2,'0',STR_PAD_LEFT);
 		} else if($exponent < 0){
 			return $sign.'0.'.str_repeat('0',- $exponent - 1).$digits;

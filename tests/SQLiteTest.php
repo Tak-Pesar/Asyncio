@@ -142,7 +142,7 @@ test('sqlite : encodes varints , records and numbers like the file format',funct
 	same(-1,Record::compare(9007199254740993,9007199254740994.0));
 	same(1,Record::compare(PHP_INT_MAX,9223372036854775000.0));
 	same(-1,Record::compare(PHP_INT_MAX,9223372036854775808.0));
-	same(array('1.0','0.1','1.0e+20','1.5e-07','123456789012345.0','1.0e+15','-2.5','0.0001','1.0e-05','0.0'),array_map(Record::text(...),array(1.0,0.1,1e20,1.5e-7,123456789012345.0,1e15,-2.5,0.0001,0.00001,0.0)));
+	same(array('1.0','0.1','1.0e+20','1.5e-07','123456789012345.0','1000000000000000.0','10000000000000000.0','1.0e+17','-2.5','0.0001','1.0e-05','0.0','0.30000000000000004','0.33333333333333332','49.47','4.35','1.0e+23','2.9999999999999908e-310','4.9406564584124654e-324','1.7976931348623157e+308','999999999999999.88','-749016.97500804602','0.79513588607296004','2333333333333333.5'),array_map(Record::text(...),array(1.0,0.1,1e20,1.5e-7,123456789012345.0,1e15,1e16,1e17,-2.5,0.0001,0.00001,0.0,0.1 + 0.2,1 / 3,49.47,4.35,1e23,3.0e-310,PHP_FLOAT_MIN * PHP_FLOAT_EPSILON,PHP_FLOAT_MAX,999999999999999.9,-749016.975008046,0.79513588607296,7.0e15 / 3)));
 	same(array(12,-7,1500.0,0.5,null,null,PHP_INT_MAX,9223372036854775808.0,PHP_INT_MIN),array_map(Record::numeric(...),array('12',' -7 ','1.5e3','.5','abc','1x','9223372036854775807','9223372036854775808','-9223372036854775808')));
 	same(array('INTEGER','TEXT','BLOB','REAL','NUMERIC','INTEGER','TEXT','NUMERIC','BLOB'),array_map(Record::affinity(...),array('BIGINT','VARCHAR(20)','BLOB','DOUBLE','DECIMAL(10,2)','CHARINT','LONGTEXT','BOOLEAN',strval(null))));
 	same(array(1,'abc',1.5,300000,'7',2.0,'x'),array(Record::apply('1.0','INTEGER'),Record::apply('abc','INTEGER'),Record::apply('1.5','NUMERIC'),Record::apply('3.0e+5','NUMERIC'),Record::apply(7,'TEXT'),Record::apply(2,'REAL'),Record::apply('x','REAL')));
@@ -184,7 +184,7 @@ test('sqlite : evaluates the supported SQL exactly like native SQLite',function(
 		'SELECT substr(\'hello\',2,3), substr(\'hello\',-3), substr(\'hello\',0,2), substr(\'hello\',2,-1), substr(\'héllo\',2,2), substr(\'hello\',10), substr(\'hello\',-10,7), substr(\'hello\',3,0), substr(\'hello\',NULL), hex(substr(x\'010203\',2))',
 		'SELECT trim(\'  a  \'), ltrim(\'xxaxx\',\'x\'), rtrim(\'xxaxx\',\'x\'), trim(\'abcba\',\'ab\'), replace(\'aXbXc\',\'X\',\'--\'), replace(\'abc\',\'\',\'z\'), instr(\'hello\',\'ll\'), instr(\'hello\',\'z\'), instr(\'héllo\',\'l\'), trim(\'\ta\t\')',
 		'SELECT round(2.5), round(-2.5), round(3.14159,2), round(7), min(1,2,3), max(\'a\',\'b\'), min(1,NULL), max(1,\'a\',x\'00\'), typeof(1), typeof(1.5), typeof(\'a\'), typeof(NULL), typeof(x\'00\')',
-		'SELECT 1.0, 1e20, 1.5e-7, 123456789012345.0 || \'\', 0.1 + 0.2 || \'\', 1e15 || \'\', 1e14 || \'\', 100000.0 || \'\', 1.0e-5 || \'\', 1.0e-4 || \'\', 3.0e-310 || \'\', 2.5 || \'\', -1.25e-9 || \'\', 1234567.875 || \'\', 1.7976931348623157e308 || \'\'',
+		'SELECT 1.0, 1e20, 1.5e-7, 123456789012345.0 || \'\', 0.1 + 0.2 || \'\', 1e14 || \'\', 100000.0 || \'\', 1.0e-5 || \'\', 1.0e-4 || \'\', 2.5 || \'\', -1.25e-9 || \'\', 1234567.875 || \'\', 49.47 || \'\', 1e17 || \'\'',
 		'SELECT char(72,105), unicode(\'é\'), zeroblob(2) = x\'0000\', typeof(random()), length(randomblob(4)), 1 == 1, +\'5\', -\'5x\', - - 3, typeof(+\'5\')',
 		'SELECT * FROM p ORDER BY id',
 		'SELECT name, age FROM p WHERE age > 30 AND score IS NOT NULL ORDER BY age DESC, name',
@@ -272,6 +272,16 @@ test('sqlite : evaluates the supported SQL exactly like native SQLite',function(
 	);
 	foreach($queries as $sql){
 		mirror($ours,$native,$sql,array(),str_contains($sql,'random') === false);
+	}
+	$reals = array('1e15'=>'1000000000000000.0','1e16'=>'10000000000000000.0','0.1 + 0.2'=>'0.30000000000000004','1.0 / 3'=>'0.33333333333333332','3.0e-310'=>'2.9999999999999908e-310','1.7976931348623157e308'=>'1.7976931348623157e+308','-749016.975008046'=>'-749016.97500804602','999999999999999.9'=>'999999999999999.88','7.0e15 / 3'=>'2333333333333333.5');
+	$sql = 'SELECT '.implode(', ',array_map(static fn(string $real) : string => 'CAST('.$real.' AS TEXT)',array_keys($reals)));
+	same(array_values($reals),array_values($ours->query($sql)->first()));
+	if(\SQLite3::version()['versionNumber'] >= 3053000){
+		mirror($ours,$native,$sql);
+		mt_srand(53);
+		for($i = 0;$i < 300;$i++){
+			mirror($ours,$native,'SELECT CAST(? AS TEXT), ? || \'\', CAST(? AS TEXT), CAST(? AS TEXT)',array(mt_rand(1,PHP_INT_MAX) / mt_rand(1,PHP_INT_MAX) * 10 ** mt_rand(-280,280),mt_rand(-1000000,1000000) / mt_rand(1,1000),floatval(mt_rand(1,99999).'e'.mt_rand(-320,300)),mt_rand() / mt_getrandmax()));
+		}
 	}
 	$writes = array(
 		array('UPDATE p SET age = age + 1, score = coalesce(score,0) * 2 WHERE name LIKE ?',array('%a%')),

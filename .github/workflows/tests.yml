@@ -128,7 +128,7 @@ jobs:
   windows:
     name: PHP ${{ matrix.php }} , Revolt , Windows
     runs-on: windows-latest
-    timeout-minutes: 20
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -149,5 +149,5 @@ jobs:
       - name: Run the tests
         env:
           ASYNCIO_TEST_DRIVER: Revolt
-          ASYNCIO_TEST_TIMEOUT: 180
+          ASYNCIO_TEST_TIMEOUT: 60
         run: php tests/run.php

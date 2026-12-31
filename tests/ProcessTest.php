@@ -125,6 +125,11 @@ test('process : runs commands without a shell and collects output , errors and e
 		truthy(str_ends_with(strval(Process::find('sh')),'/sh'));
 		$process = shell('printf "%s" "$ASYNCIO_SAMPLE" | tr a-z A-Z ; exit 7',env : array('ASYNCIO_SAMPLE'=>'piped'));
 		same(array('PIPED',7),array($process->getStdout()->readAll(),$process->wait()));
+	} else {
+		truthy(str_ends_with(strtolower(strval(Process::find('cmd'))),'cmd.exe'));
+		$process = shell('echo %ASYNCIO_SAMPLE%| findstr piped& exit 7',env : array('ASYNCIO_SAMPLE'=>'piped'));
+		same(array('piped',7),array(trim($process->getStdout()->readAll()),$process->wait()));
+		same('3',run(array(PHP_BINARY,'-r','"echo 1 + 2;"'),verbatim : true)->stdout);
 	}
 });
 
@@ -283,6 +288,44 @@ test('process : terminates , signals , times out and cancels processes',function
 		throws(TimeoutError::class,fn() : int => $process->wait());
 		eventually(fn() : bool => alive($child) === false,2,'A timeout stops the whole tree');
 	}
+});
+
+test('process : stops , times out and cancels processes on every platform',function() : void {
+	$sleeper = php('echo "ready",PHP_EOL; sleep(30);');
+	$process = start($sleeper);
+	same('ready',$process->getStdout()->readLine());
+	truthy($process->isRunning() and alive($process->getPid()));
+	$started = microtime(true);
+	$code = $process->terminate(2);
+	truthy($code !== 0 and microtime(true) - $started < 5,'The process ended with the code '.$code.' after '.round(microtime(true) - $started,3).' seconds');
+	same(array($code,false,false),array($process->getExitCode(),$process->isRunning(),alive($process->getPid())));
+	same(array(false,$code),array($process->signal(Process::SIGTERM),$process->wait()));
+	$process = start($sleeper);
+	$process->kill();
+	truthy($process->wait() !== 0 and $process->isRunning() === false);
+	$started = microtime(true);
+	throws(TimeoutError::class,fn() : Result => run($sleeper,timeout : 0.2,grace : 0.5),'did not finish within 0.2 seconds');
+	truthy(microtime(true) - $started < 5);
+	$process = start($sleeper,timeout : 0.15);
+	throws(TimeoutError::class,fn() : int => $process->wait());
+	same(false,$process->isRunning());
+	$cancellation = new DeferredCancellation();
+	$process = start($sleeper,cancellation : $cancellation);
+	Loop::delay(0.1,static fn() : null => $cancellation->cancel());
+	throws(CancelledError::class,fn() : int => $process->wait(),'cancelled');
+	same(false,alive($process->getPid()));
+	$cancelled = new DeferredCancellation();
+	$cancelled->cancel();
+	throws(CancelledError::class,fn() : Process => start($sleeper,cancellation : $cancelled));
+	$task = spawn(fn() : Result => run($sleeper));
+	delay(0.15);
+	$task->cancel();
+	throws(CancelledError::class,fn() : mixed => $task->await());
+	$process = start($sleeper);
+	same('ready',$process->getStdout()->readLine());
+	$pid = $process->getPid();
+	unset($process);
+	eventually(fn() : bool => alive($pid) === false,5,'Dropping the process object stops the process');
 });
 
 test('process : applies resource limits and reports its capabilities',function() : void {

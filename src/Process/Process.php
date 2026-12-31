@@ -60,7 +60,7 @@ final class Process {
 	private function __construct(private array $command){
 		$this->waiters = new Waiters();
 	}
-	public static function start(array $command,? string $cwd = null,? array $env = null,bool $inherit = true,mixed $stdin = 'pipe',mixed $stdout = 'pipe',mixed $stderr = 'pipe',bool $merge = false,array $limits = array(),float $timeout = 0,float $grace = 5,bool $tree = false,? Cancellation $cancellation = null,? bool $sockets = null,? bool $files = null) : self {
+	public static function start(array $command,? string $cwd = null,? array $env = null,bool $inherit = true,mixed $stdin = 'pipe',mixed $stdout = 'pipe',mixed $stderr = 'pipe',bool $merge = false,array $limits = array(),float $timeout = 0,float $grace = 5,bool $tree = false,? Cancellation $cancellation = null,? bool $sockets = null,? bool $files = null,bool $verbatim = false) : self {
 		$command = array_map(strval(...),array_values($command));
 		if(empty($command) or $command[0] === strval(null)){
 			throw new ProcessError('The command is empty');
@@ -102,6 +102,9 @@ final class Process {
 		$process = new self($command);
 		$arguments = $command;
 		$restore = self::limit($limits,$arguments);
+		if($verbatim and $windows){
+			$arguments = implode(chr(32),array(chr(34).$command[0].chr(34),...array_slice($command,1)));
+		}
 		$pipes = array();
 		$message = null;
 		set_error_handler(static function(int $level,string $text) use(& $message) : bool {
@@ -163,7 +166,7 @@ final class Process {
 	}
 	public static function shell(string $line,mixed ...$options) : self {
 		if(DIRECTORY_SEPARATOR === chr(92)){
-			return self::start(array(getenv('COMSPEC') ?: 'cmd.exe','/D','/C',$line),...$options);
+			return self::start(array(getenv('COMSPEC') ?: 'cmd.exe','/D','/S','/C',chr(34).$line.chr(34)),...$options + array('verbatim'=>true));
 		} else {
 			return self::start(array(is_file('/bin/sh') ? '/bin/sh' : 'sh','-c',$line),...$options);
 		}

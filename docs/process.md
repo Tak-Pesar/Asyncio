@@ -170,6 +170,7 @@ A task is a function name , a static method ( `[Class::class,'method']` or `'Cla
 - No pseudo terminal , a program that insists on a TTY does not get one
 - No process groups or sessions , `tree : true` finds the descendants through `/proc` at the moment of the signal , so it needs Linux
 - Resource limits are soft limits set with `ext-posix` , a process may lower them further but a privileged one could raise them. The `memory` limit is the address space , which some runtimes reserve generously
+- The `cpu` limit is set by `sh` inside the child , the process that starts it has usually used more CPU time than the limit and would be stopped by it
 - Windows uses a socket for stdin , temporary files for stdout and stderr and `cmd /C` for `shell()` , signals , resource limits and `tree` are not available there
 - With temporary files a stream ends when the process itself exits , output of a grandchild that outlives it is not read , and the file grows with the output until then
 - On Windows the exit of a process is noticed by polling , at most 50 ms late

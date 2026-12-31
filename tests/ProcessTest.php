@@ -302,6 +302,14 @@ test('process : applies resource limits and reports its capabilities',function()
 	truthy($result->code !== 0 or intval($result->stdout) <= 4096,'The file size limit is enforced');
 	$result = run(php('$started = microtime(true); while(microtime(true) - $started < 10){ } echo "survived";'),limits : array('cpu'=>1),timeout : 15);
 	truthy($result->stdout !== 'survived' and $result->code !== 0,'The CPU limit stops the process');
+	same($before,posix_getrlimit(),'The limits of the parent are restored');
+	$process = start(php('echo getmypid(); usleep(300000);'),limits : array('cpu'=>5,'files'=>64));
+	same(strval($process->getPid()),$process->getStdout()->readAll(),'A limited process is not the command itself');
+	same(0,$process->wait());
+	$result = run(php('echo json_encode(array_slice($argv,1));','a b','it\'s','"q"','$HOME','*',strval(null)),limits : array('cpu'=>5));
+	same(array('a b','it\'s','"q"','$HOME','*',strval(null)),$result->json(),'The arguments of a limited process changed');
+	$result = script('limits',array('200'),timeout : 60);
+	same(array(strval(null),0,array(array('1'=>200),$before['soft cpu'])),array($result->stderr,$result->code,$result->json()),'A CPU limit of a child reached the process that started it');
 	throws(ProcessError::class,fn() : Result => run(php('echo 1;'),limits : array('unknown'=>1)),'not supported');
 });
 

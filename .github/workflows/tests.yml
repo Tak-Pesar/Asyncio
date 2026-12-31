@@ -124,3 +124,30 @@ jobs:
           ASYNCIO_TEST_TIMEOUT: 180
           ASYNCIO_AMQP: amqp://asyncio:secret@127.0.0.1:5672
         run: php tests/run.php
+
+  windows:
+    name: PHP ${{ matrix.php }} , Revolt , Windows
+    runs-on: windows-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        php: [ '8.4' ]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php }}
+          extensions: :swoole, sockets, sqlite3, openssl, mbstring, sodium, intl, curl
+          coverage: none
+          tools: composer
+
+      - name: Install dependencies
+        run: composer update --no-interaction --no-progress --prefer-dist
+
+      - name: Run the tests
+        env:
+          ASYNCIO_TEST_DRIVER: Revolt
+          ASYNCIO_TEST_TIMEOUT: 180
+        run: php tests/run.php
